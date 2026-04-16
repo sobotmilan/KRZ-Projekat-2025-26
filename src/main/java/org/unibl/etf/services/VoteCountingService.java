@@ -1,0 +1,88 @@
+package org.unibl.etf.services;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+import java.io.*;
+import java.security.PrivateKey;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+
+public class VoteCountingService {
+    private static final String voteDir = "data" + File.separator + "voting";
+
+    public Map<String, Integer> countVotes(String votingId, PrivateKey organizatorPrivateKey) throws Exception {
+        Map<String, Integer> results = new HashMap<>();
+        File votesDir = new File(voteDir + File.separator + votingId + File.separator + "votes");
+
+        if (!votesDir.exists()) {
+            return results;
+        }
+
+        for (File voteFile : Objects.requireNonNull(votesDir.listFiles())) {
+            if (voteFile.isFile() && voteFile.getName().endsWith(".vote")) {
+                String vote = decryptVote(voteFile, organizatorPrivateKey);
+                results.put(vote, results.getOrDefault(vote, 0) + 1);
+            }
+        }
+        return results;
+    }
+
+    private String decryptVote(File voteFile, PrivateKey organizerPrivateKey) throws Exception {
+        try (DataInputStream dis = new DataInputStream(new FileInputStream(voteFile))) {
+            byte[] initVector = new byte[dis.readInt()];
+            dis.readFully(initVector);
+
+            byte[] encryptedKey = new byte[dis.readInt()];
+            dis.readFully(encryptedKey);
+
+            Cipher rsaCipher = Cipher.getInstance("RSA/ECB/PKCS1Padding", "BC");
+            rsaCipher.init(Cipher.DECRYPT_MODE, organizerPrivateKey);
+            byte[] aesKeyBytes = rsaCipher.doFinal(encryptedKey);
+            SecretKeySpec aesKey = new SecretKeySpec(aesKeyBytes, "AES");
+
+            byte[] signature = new byte[dis.readInt()];
+            dis.readFully(signature);
+
+            byte[] encryptedVote = new byte[dis.readInt()];
+            dis.readFully(encryptedVote);
+
+            Cipher aesCipher = Cipher.getInstance("AES/CBC/PKCS5Padding", "BC");
+            aesCipher.init(Cipher.DECRYPT_MODE, aesKey, new IvParameterSpec(initVector));
+            byte[] decryptedVote = aesCipher.doFinal(encryptedVote);
+
+            return new String(decryptedVote);
+        }
+    }
+
+    private void generateReport(String votingId, Map<String, Integer> results, PrivateKey organizerPKey) throws Exception {
+        StringBuilder reportBuilder = new StringBuilder();
+        reportBuilder.append("IZVJEŠTAJ O GLASANJU:\n");
+        reportBuilder.append("ID Glasanja: ").append(votingId).append("\n");
+        reportBuilder.append("-------------------------------------------\n");
+
+        results.forEach((candidate, count) -> {
+            reportBuilder.append(candidate).append(": ").append(count).append(" glasova\n");
+        });
+
+        reportBuilder.append("-------------------------------------------\n");
+        String reportContent = reportBuilder.toString();
+
+        String signature = VotingService.signVote(reportContent.getBytes(), organizerPKey);
+
+        File reportFile = new File(voteDir + File.separator + votingId + File.separator + "izvjestaj_glasanja.txt");
+        try (PrintWriter out = new PrintWriter(new BufferedWriter(new FileWriter(reportFile)))) {
+            out.println(reportContent);
+            out.println(signature);
+        }
+    }
+
+    public void countVotesAndGenerateReport(String votingId, PrivateKey organizerPrivateKey) throws Exception {
+        Map<String, Integer> results = countVotes(votingId, organizerPrivateKey);
+
+        generateReport(votingId, results, organizerPrivateKey);
+
+        System.out.println("Proces brojanja glasova je sada zavrsen. Izvjestaj je generisan i potpisan.");
+    }
+}
