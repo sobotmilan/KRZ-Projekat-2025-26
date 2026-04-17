@@ -21,9 +21,10 @@ import java.security.*;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.Date;
+import java.util.Properties;
 
 public class RegService {
-    private ChildCAAuthority loadAuthority(boolean isGlasac) throws IOException, KeyStoreException, NoSuchProviderException, CertificateException, NoSuchAlgorithmException, UnrecoverableEntryException {
+    public static ChildCAAuthority loadAuthority(boolean isGlasac) throws IOException, KeyStoreException, NoSuchProviderException, CertificateException, NoSuchAlgorithmException, UnrecoverableEntryException {
         String fileName = isGlasac ? "glasacCA.p12" : "organizatorCA.p12";
         String alias = isGlasac ? "GlasacCA" : "OrganizatorCA";
         char[] pass = "AkoCitasOvoOkreniSeIZaboraviStaSiProcitao".toCharArray();
@@ -68,6 +69,26 @@ public class RegService {
         X509Certificate userCert = new JcaX509CertificateConverter().setProvider("BC").getCertificate(certBuilder.build(signer));
 
         storeUserInKeyStore(username,userPassword,userKeyPair.getPrivate(),userCert,authority.childCert(),authority.rootCert());
+
+        mapUsernameToSerialNumber(username,userCert.getSerialNumber(), isGlasac);
+    }
+
+    public void mapUsernameToSerialNumber(String username, BigInteger serialNum, boolean isGlasac) throws IOException {
+        File mapFile = new File("data" + File.separator + "auth" + File.separator + (isGlasac ? "glasaci_serijski_brojevi.properties" : "organizatori_serijski_brojevi.properties"));
+        mapFile.getParentFile().mkdirs();
+
+        Properties properties = new Properties();
+        if(mapFile.exists()) {
+            try(FileInputStream fis = new FileInputStream(mapFile)) {
+                properties.load(fis);
+            }
+        }
+
+        properties.setProperty(username,serialNum.toString());
+
+        try(FileOutputStream fos = new FileOutputStream(mapFile)) {
+            properties.store(fos, "Mapiranje korisnickih imena u serijske brojeve radi povlacenja u slucaju 3 neuspjesna pokusaja prijave!");
+        }
     }
 
     private void storeUserInKeyStore(String user, String pass, PrivateKey pKey, X509Certificate... chain ) throws IOException, KeyStoreException, NoSuchProviderException, CertificateException, NoSuchAlgorithmException, UnrecoverableEntryException {

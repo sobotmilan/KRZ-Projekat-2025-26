@@ -5,9 +5,12 @@ import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import java.io.*;
 import java.security.PrivateKey;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Properties;
 
 public class VoteCountingService {
     private static final String voteDir = "data" + File.separator + "voting";
@@ -84,5 +87,22 @@ public class VoteCountingService {
         generateReport(votingId, results, organizerPrivateKey);
 
         System.out.println("Proces brojanja glasova je sada zavrsen. Izvjestaj je generisan i potpisan.");
+    }
+
+    public boolean canStartTally(String votingId) throws IOException {
+        File metaFile = new File(voteDir + File.separator + votingId + File.separator + "metadata.properties");
+        if (!metaFile.exists()) {
+            throw new FileNotFoundException("Metapodaci za glasanje sa ovim glasackim ID-jem ne postoje!");
+        }
+
+        Properties properties = new Properties();
+        try (FileInputStream fis = new FileInputStream(metaFile)) {
+            properties.load(fis);
+        }
+
+        String endTimeAsString = properties.getProperty("endTime");
+        LocalDateTime endTime = LocalDateTime.parse(endTimeAsString, DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+        
+        return LocalDateTime.now().isAfter(endTime);
     }
 }

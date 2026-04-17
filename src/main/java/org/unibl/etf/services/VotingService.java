@@ -6,15 +6,14 @@ import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 
-import java.io.DataOutputStream;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.IOException;
+import java.io.*;
 
 import java.security.PrivateKey;
 import java.security.Signature;
 import java.security.cert.X509Certificate;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Properties;
 import java.util.UUID;
 
@@ -73,7 +72,7 @@ public class VotingService {
         }
     }
 
-    public static void serializeMetadata(String voteId, String title, String options) throws IOException {
+    public static void serializeMetadata(String voteId, String title, String options, LocalDateTime start, LocalDateTime end) throws IOException {
         File metaFile = new File(voteDir + File.separator + voteId + File.separator + "metadata.properties");
         metaFile.getParentFile().mkdirs();
 
@@ -83,9 +82,37 @@ public class VotingService {
         properties.setProperty("title", title);
         properties.setProperty("options", options);
         properties.setProperty("integrity", hmac);
+        properties.setProperty("startTime", start.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
+        properties.setProperty("endTime", end.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
 
         try (FileOutputStream fos = new FileOutputStream(metaFile)) {
             properties.store(fos, "Zasticeni metapodaci glasa.");
         }
+    }
+
+    public boolean verifyVotePresence(String votingId, String voteUuid) {
+        File voteFilePath = new File(voteDir + File.separator + votingId +
+                File.separator + "ballots" + File.separator + voteUuid + ".vote");
+
+        return voteFilePath.exists();
+    }
+
+
+    public static boolean votingIsActive(String votingId) throws IOException {
+        File metaFile = new File(voteDir + File.separator + votingId + File.separator + "metadata.properties");
+        if(!metaFile.exists()) {
+            return false;
+        }
+
+        Properties properties = new Properties();
+        try (FileInputStream fis = new FileInputStream(metaFile)) {
+            properties.load(fis);
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime start = LocalDateTime.parse(properties.getProperty("startTime"));
+        LocalDateTime end = LocalDateTime.parse(properties.getProperty("endTime"));
+
+        return now.isAfter(start) && now.isBefore(end);
     }
 }
