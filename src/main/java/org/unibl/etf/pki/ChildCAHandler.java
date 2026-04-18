@@ -33,19 +33,16 @@ public class ChildCAHandler {
         X500Name name = new X500Name("CN=ETF-Organizator-CA, O=UNIBL, C=BA");
         X500Name issuer = X500Name.getInstance(root.cert().getSubjectX500Principal().getEncoded());
 
-
         long currentTime = System.currentTimeMillis();
-
         JcaX509v3CertificateBuilder certBuilder = new JcaX509v3CertificateBuilder(issuer, new BigInteger(64,new SecureRandom()), new Date(currentTime), new Date(currentTime + (10L * 365 * 24 * 60 * 60 * 1000)), name, subKeyPair.getPublic());
 
         certBuilder.addExtension(Extension.basicConstraints, true, new BasicConstraints(0));
-
         certBuilder.addExtension(Extension.keyUsage, true, new KeyUsage(KeyUsage.keyCertSign | KeyUsage.cRLSign));
 
         ContentSigner signer = new JcaContentSignerBuilder("SHA256WithRSA").setProvider("BC").build(root.privKey());
         X509Certificate subCert = new JcaX509CertificateConverter().setProvider("BC").getCertificate(certBuilder.build(signer));
 
-        this.saveSubCA("organizatorCA.p12", "OrganizatorCA", subKeyPair.getPrivate(), subCert);
+        this.serializeSubCA("organizatorCA.p12", "OrganizatorCA", subKeyPair.getPrivate(), subCert);
     }
 
     public void generateGlasacCA() throws Exception {
@@ -65,15 +62,15 @@ public class ChildCAHandler {
         ContentSigner signer = new JcaContentSignerBuilder("SHA256WithRSA").setProvider("BC").build(root.privKey());
         X509Certificate subCert = new JcaX509CertificateConverter().setProvider("BC").getCertificate(certBuilder.build(signer));
 
-        saveSubCA("glasacCA.p12", "GlasacCA", subKeyPair.getPrivate(), subCert);
+        serializeSubCA("glasacCA.p12", "GlasacCA", subKeyPair.getPrivate(), subCert);
     }
 
 
-    private void saveSubCA(String fileName, String alias, PrivateKey pKey, X509Certificate certi) throws KeyStoreException, NoSuchProviderException, CertificateException, IOException, NoSuchAlgorithmException {
+    private void serializeSubCA(String fileName, String alias, PrivateKey pKey, X509Certificate certi) throws KeyStoreException, NoSuchProviderException, CertificateException, IOException, NoSuchAlgorithmException {
         KeyStore ks = KeyStore.getInstance("PKCS12", "BC");
         ks.load(null,null);
 
-        char[] pass = "AkoCitasOvoOkreniSeIZaboraviStaSiProcitao".toCharArray();
+        char[] pass = "VeomaBezbjednaLozinka".toCharArray();
 
         java.security.cert.Certificate[] certChain = {certi, root.cert()};
         ks.setKeyEntry(alias,pKey,pass,certChain);

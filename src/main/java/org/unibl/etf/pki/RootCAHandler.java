@@ -46,7 +46,7 @@ public class RootCAHandler {
         KeyStore ks = KeyStore.getInstance("PKCS12", "BC");
         ks.load(null,null);
 
-        char[] pass = "AkoCitasOvoOkreniSeIZaboraviStaSiProcitao".toCharArray();
+        char[] pass = "VeomaBezbjednaLozinka".toCharArray();
         ks.setKeyEntry("rootCA", rootKeyPair.getPrivate(), pass, new java.security.cert.Certificate[]{rootCert});
 
         try (FileOutputStream fos = new FileOutputStream(dir + File.separator + "rootCA.p12")) {

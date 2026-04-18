@@ -1,6 +1,7 @@
 package org.unibl.etf.services;
 
 import org.bouncycastle.util.encoders.Hex;
+import org.unibl.etf.utility.DigestCalculator;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -15,13 +16,60 @@ import java.security.cert.X509Certificate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Properties;
-import java.util.UUID;
+import java.util.Scanner;
 
 
 public class VotingService {
     private static final String voteDir = "data" + File.separator + "voting";
+    private static Scanner scanner;
 
-    public static void encryptVote(String choice, X509Certificate organizerCert, String voteId, PrivateKey voterPrivateKey) throws Exception {
+    static{
+        scanner = new Scanner(System.in);
+    }
+
+    public static String vote(String username, String selectedId, PrivateKey voterPrivateKey, X509Certificate orgCert) throws Exception {
+        Properties properties = MetadataService.loadAndVerifyMetadata(selectedId);
+        if(properties == null) {
+            throw new Exception("Metapodaci glasanja su neispravni.");
+        }
+
+        String title = properties.getProperty("title");
+        String desc = properties.getProperty("description");
+        String optionsStr = properties.getProperty("options");
+        String[] optionsArr = optionsStr.split(",");
+
+        System.out.println("Naslov glasanja: " + title);
+        System.out.println("Opis glasanja: " + desc);
+        System.out.println("Odaberite jednu od opcija za ucesce u glasanju:");
+        for(int i = 0; i<optionsArr.length; i++) {
+            System.out.printf("%d. %s\n", (i+1), optionsArr[i].trim());
+        }
+        System.out.println("0. Odustanak od ucesca u ovom glasanju");
+
+        int userChoice = -1;
+        while(userChoice < 0 || userChoice > optionsArr.length) {
+            System.out.print("Vas izbor: ");
+            if (scanner.hasNextInt()) {
+                userChoice = scanner.nextInt();
+            }
+            scanner.nextLine();
+        }
+
+        if(userChoice == 0) {
+            return null;
+        }
+
+        String choice = optionsArr[userChoice - 1].trim();
+
+        String voteUuid = VotingService.getVoteFilename(username, selectedId);
+
+        VotingService.encryptVote(choice, orgCert, selectedId, voterPrivateKey, username);
+
+        return voteUuid;
+    }
+
+
+    public static void encryptVote(String choice, X509Certificate organizerCert, String voteId, PrivateKey voterPrivateKey, String username) throws Exception {
         KeyGenerator keyGen = KeyGenerator.getInstance("AES", "BC");
         keyGen.init(256);
         SecretKey aesKey = keyGen.generateKey();
@@ -38,7 +86,7 @@ public class VotingService {
 
         String voterSignature = signVote(encryptedVote, voterPrivateKey);
 
-        serializeVote(voteId, encryptedVote, encryptedKey, initVector, voterSignature);
+        serializeVote(voteId, encryptedVote, encryptedKey, initVector, voterSignature, username);
     }
 
     public static String signVote(byte[] vote, PrivateKey voterPKey) throws Exception {
@@ -50,20 +98,25 @@ public class VotingService {
         return Hex.toHexString(sigBytes);
     }
 
-    public static void serializeVote(String votingId, byte[] encryptedVote, byte[] wrappedKey, byte[] iv, String voterSignature) throws IOException {
-        File votesDir = new File(voteDir + File.separator + votingId + File.separator + "ballots");
-        if (!votesDir.exists()) {
-            votesDir.mkdirs();
+    public static String getVoteFilename(String username, String voteID) {
+        String rawStr = username + "::" + voteID;
+        return DigestCalculator.SHA256(rawStr.getBytes()).substring(0,16);
+    }
+
+    public static void serializeVote(String voteID, byte[] encryptedVote, byte[] encryptedKey, byte[] initVector, String voterSignature, String username) throws IOException {
+        File ballotsDir = new File(voteDir + File.separator + voteID + File.separator + "ballots");
+        if (!ballotsDir.exists()) {
+            ballotsDir.mkdirs();
         }
 
-        String fileName = UUID.randomUUID().toString() + ".vote";
-        File voteFile = new File(votesDir, fileName);
+        String fileName = getVoteFilename(username, voteID) + ".vote";
+        File voteFile = new File(ballotsDir, fileName);
 
         try (DataOutputStream dos = new DataOutputStream(new FileOutputStream(voteFile))) {
-            dos.writeInt(iv.length);
-            dos.write(iv);
-            dos.writeInt(wrappedKey.length);
-            dos.write(wrappedKey);
+            dos.writeInt(initVector.length);
+            dos.write(initVector);
+            dos.writeInt(encryptedKey.length);
+            dos.write(encryptedKey);
             byte[] sigBytes = Hex.decode(voterSignature);
             dos.writeInt(sigBytes.length);
             dos.write(sigBytes);
@@ -72,14 +125,15 @@ public class VotingService {
         }
     }
 
-    public static void serializeMetadata(String voteId, String title, String options, LocalDateTime start, LocalDateTime end) throws IOException {
+    public static void serializeMetadata(String voteId, String title,String description, String options, LocalDateTime start, LocalDateTime end) throws IOException {
         File metaFile = new File(voteDir + File.separator + voteId + File.separator + "metadata.properties");
         metaFile.getParentFile().mkdirs();
 
-        String hmac = MetadataService.hmac(title, options);
+        String hmac = MetadataService.hmac(title, description, options);
 
         Properties properties = new Properties();
         properties.setProperty("title", title);
+        properties.setProperty("description", description);
         properties.setProperty("options", options);
         properties.setProperty("integrity", hmac);
         properties.setProperty("startTime", start.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
@@ -89,14 +143,6 @@ public class VotingService {
             properties.store(fos, "Zasticeni metapodaci glasa.");
         }
     }
-
-    public boolean verifyVotePresence(String votingId, String voteUuid) {
-        File voteFilePath = new File(voteDir + File.separator + votingId +
-                File.separator + "ballots" + File.separator + voteUuid + ".vote");
-
-        return voteFilePath.exists();
-    }
-
 
     public static boolean votingIsActive(String votingId) throws IOException {
         File metaFile = new File(voteDir + File.separator + votingId + File.separator + "metadata.properties");
@@ -110,9 +156,22 @@ public class VotingService {
         }
 
         LocalDateTime now = LocalDateTime.now();
-        LocalDateTime start = LocalDateTime.parse(properties.getProperty("startTime"));
-        LocalDateTime end = LocalDateTime.parse(properties.getProperty("endTime"));
+        LocalDateTime start = LocalDateTime.parse(properties.getProperty("startTime"), DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+        LocalDateTime end = LocalDateTime.parse(properties.getProperty("endTime"), DateTimeFormatter.ISO_LOCAL_DATE_TIME);
 
         return now.isAfter(start) && now.isBefore(end);
+    }
+
+    public static boolean hasAlreadyVoted(String username, String votingId) {
+        String voteFileName = getVoteFilename(username, votingId) + ".vote";
+        File voteFile = new File(voteDir + File.separator + votingId + File.separator + "ballots" + File.separator + voteFileName);
+        return voteFile.exists();
+    }
+
+    public static boolean verifyVotePresence(String votingId, String voteUuid) {
+        String fileName = voteUuid.endsWith(".vote") ? voteUuid : voteUuid + ".vote";
+        File voteFilePath = new File("data/voting/" + votingId + "/ballots/" + fileName);
+
+        return voteFilePath.exists();
     }
 }
