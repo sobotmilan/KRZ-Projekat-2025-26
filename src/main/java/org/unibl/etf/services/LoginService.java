@@ -5,6 +5,7 @@ import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x500.style.BCStyle;
 import org.bouncycastle.asn1.x500.style.IETFUtils;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateHolder;
+import org.bouncycastle.jcajce.provider.asymmetric.X509;
 import org.unibl.etf.pki.ChildCAAuthority;
 import java.io.*;
 import java.math.BigInteger;
@@ -14,62 +15,83 @@ import java.util.Properties;
 
 public class LoginService {
     private static final CRLService crlManager = new CRLService();
-    private static final String loginAttemptCounter = "data" + File.separator + "attempts.properties";
+    private static final String loginAttemptCounter = "data" + File.separator + "auth" + File.separator + "attempts.properties";
 
-    public static UserType login(String username, String password, File p12File) throws Exception {
-        UserType type = inferIsGlasac(p12File.getName());
-        if(type == UserType.NONE) {
-            throw new Exception("Nepoznati digitalni sertifikat predstavljen.");
-        }
+    public static boolean login(String password, File p12File, UserType type, String... extras) throws Exception {
+        String serialAsStr = p12File.getName().replace(".p12", "");
+        boolean isGlasac = (type == UserType.GLASAC);
 
-        ChildCAAuthority auth = RegService.loadAuthority(type == UserType.GLASAC);
+        ChildCAAuthority auth = RegService.loadAuthority(isGlasac);
 
         KeyStore ks = KeyStore.getInstance("PKCS12", "BC");
         try (FileInputStream fis = new FileInputStream(p12File)) {
             ks.load(fis, password.toCharArray());
         } catch (Exception e) {
-            loginFail(username, type == UserType.GLASAC, auth, p12File);
-            throw new Exception("Pogresna lozinka!");
+            loginFail(serialAsStr, isGlasac, auth, "Pogresna lozinka!");
+            throw new Exception("LOGIN_FAIL");
         }
 
-        String serial = p12File.getName().replace(".p12", "");
-        String trueUsername = getUsernameFromSerial(serial, type == UserType.GLASAC);
-
-        X509Certificate userCert = (X509Certificate) ks.getCertificate(trueUsername);
-        if (userCert == null) {
-            throw new Exception("Korisnicko ime se ne poklapa sa pseudonimom u sertifikatu.");
+        String alias = "";
+        var aliases = ks.aliases();
+        while (aliases.hasMoreElements()) {
+            String current = aliases.nextElement();
+            if (ks.isKeyEntry(current)) {
+                alias = current;
+                break;
+            }
         }
 
-        try{
-            validityChecks(userCert, username, type == UserType.GLASAC, auth);
-        }catch(Exception e){
-            loginFail(username,type == UserType.GLASAC,auth,p12File);
-            throw e;
+        X509Certificate userCert = (X509Certificate) ks.getCertificate(alias);
+
+        try {
+            basicPkiChecks(userCert, isGlasac, auth);
+
+            if (isGlasac) {
+                verifyIdentity(userCert, BCStyle.CN, extras[0], "Korisnicko ime se ne poklapa!");
+            } else {
+                verifyIdentity(userCert, BCStyle.OU, extras[1], "Identifikator organizatora se ne poklapa!");
+                verifyIdentity(userCert, BCStyle.O, extras[0], "Naziv organizacije se ne poklapa!");
+            }
+
+            if (inferRole(userCert) != type) {
+                throw new Exception("Ovaj sertifikat nije namijenjen za ovu vrstu prijave!");
+            }
+        } catch (Exception e) {
+            loginFail(serialAsStr, isGlasac, auth, e.getMessage());
+            throw new Exception("LOGIN_FAIL");
         }
 
-        System.out.println("Uspjesna prijava!");
-        resetAttempts(username);
-        return type;
+        System.out.println("Uspjesna prijava.");
+        resetAttempts(serialAsStr);
+        return true;
     }
 
-    private static void validityChecks(X509Certificate userCert, String username, boolean isGlasac, ChildCAAuthority auth) throws Exception {
+    private static void basicPkiChecks(X509Certificate userCert, boolean isGlasac, ChildCAAuthority auth) throws Exception {
         userCert.checkValidity();
-        userCert.verify(auth.childCert().getPublicKey());
+
+        userCert.verify(auth.childCert().getPublicKey(), "BC");
 
         if (isRevoked(userCert, isGlasac)) {
             throw new Exception("Ovaj digitalni sertifikat vise nije vazeci (povucen je).");
         }
+    }
 
-        X500Name x500name = new JcaX509CertificateHolder(userCert).getSubject();
-        RDN cn = x500name.getRDNs(BCStyle.CN)[0];
-        String trueCN = IETFUtils.valueToString(cn.getFirst().getValue());
-        if (!trueCN.equals(username)) {
-            throw new Exception("Ovaj digitalni sertifikat ne pripada ovom korisniku!");
+    private static void verifyIdentity(X509Certificate cert, org.bouncycastle.asn1.ASN1ObjectIdentifier attribute, String expectedValue, String errorMsg) throws Exception {
+        X500Name x500name = new JcaX509CertificateHolder(cert).getSubject();
+        RDN[] rdns = x500name.getRDNs(attribute);
+
+        if (rdns.length == 0) {
+            throw new Exception("Sertifikat ne sadrzi trazene podatke o identitetu.");
+        }
+
+        String actualValue = IETFUtils.valueToString(rdns[0].getFirst().getValue());
+        if (!actualValue.equals(expectedValue)) {
+            throw new Exception(errorMsg);
         }
     }
 
     private static boolean isRevoked(X509Certificate cert, boolean isGlasac) throws Exception {
-        String crlListPath = "data/ca/" + (isGlasac ? "glasac.crl" : "organizator.crl");
+        String crlListPath = "data" + File.separator + "crl" + File.separator + (isGlasac ? "glasac.crl" : "organizator.crl");
         File crlFile = new File(crlListPath);
 
         if(!crlFile.exists()) {
@@ -80,12 +102,18 @@ public class LoginService {
             CertificateFactory cf = CertificateFactory.getInstance("X.509", "BC");
             X509CRL crlList = (X509CRL) cf.generateCRL(fis);
             return crlList.isRevoked(cert);
+        } catch (Exception e) {
+            System.out.println("Greska pri provjeri CRL-a: " + e.getMessage());
+            return false;
         }
     }
 
-    private static void loginFail(String username, boolean isGlasac, ChildCAAuthority auth, File p12File) throws Exception {
+    private static void loginFail(String serialStr, boolean isGlasac, ChildCAAuthority auth, String internalMessage) throws Exception {
+        System.out.println("NEUSPJESNA PRIJAVA! " + internalMessage);
+
         Properties properties = new Properties();
         File file = new File(loginAttemptCounter);
+
         if (file.exists()) {
             try (FileInputStream in = new FileInputStream(file))
             {
@@ -93,67 +121,29 @@ public class LoginService {
             }
         }
 
-        int numberOfFails = Integer.parseInt(properties.getProperty(username, "0")) + 1;
-        properties.setProperty(username, String.valueOf(numberOfFails));
+        int numberOfFails = Integer.parseInt(properties.getProperty(serialStr, "0")) + 1;
+        properties.setProperty(serialStr, String.valueOf(numberOfFails));
+
+        if (file.getParentFile() != null) {
+            file.getParentFile().mkdirs();
+        }
 
         try (FileOutputStream out = new FileOutputStream(file))
         {
-            properties.store(out, null);
+            properties.store(out, "Pracenje neuspjelih pokusaja prijavljivanja po serijskom broju sertifikata");
         }
 
         if (numberOfFails >= 3) {
-            System.err.println("Treca neuspjesna prijava. Povlacenje digitalnog sertifikata za korisnika " + username + " u toku.");
+            System.out.println("Treca neuspjesna prijava. Povlacenje digitalnog sertifikata '" + serialStr + "' u toku.");
 
-            BigInteger serial = getSerialFromUsername(username, isGlasac);
-
-            if (serial != null) {
-                crlManager.addSerialToFile(serial, isGlasac);
-                crlManager.generateCRL(auth, isGlasac);
-                System.out.println("Povlacenje uspjesno.");
-            } else {
-                throw new Exception("Neuspjesan pronalazak serijskog broja za korisnika: " + username);
-            }
+            BigInteger serial = new BigInteger(serialStr);
+            crlManager.addSerialToFile(serial, isGlasac);
+            crlManager.generateCRL(auth, isGlasac);
+            System.out.println("Povlacenje digitalnog sertifikata uspjesno.");
         }
     }
 
-    private static BigInteger getSerialFromUsername(String username, boolean isGlasac) throws IOException {
-        File mapFile = new File("data" + File.separator + "auth" + File.separator + (isGlasac ? "glasaci_serijski_brojevi.properties" : "organizatori_serijski_brojevi.properties"));
-
-        if(!mapFile.exists()) {
-            return null;
-        }
-
-        Properties properties = new Properties();
-        try(FileInputStream fis = new FileInputStream(mapFile)) {
-            properties.load(fis);
-        }
-
-        String result = properties.getProperty(username);
-        return (result != null) ? new BigInteger(result) : null;
-    }
-
-    private static String getUsernameFromSerial(String serial, boolean isGlasac) throws IOException {
-        File mapFile = new File("data" + File.separator + "auth" + File.separator + (isGlasac ? "glasaci_serijski_brojevi.properties" : "organizatori_serijski_brojevi.properties"));
-
-        if(!mapFile.exists()) {
-            return null;
-        }
-
-        Properties properties = new Properties();
-        try(FileInputStream fis = new FileInputStream(mapFile)) {
-            properties.load(fis);
-        }
-
-        for(String username : properties.stringPropertyNames()) {
-            if(properties.getProperty(username).equals(serial)) {
-                return username;
-            }
-        }
-
-        return null;
-    }
-
-    private static void resetAttempts(String username) throws IOException {
+    private static void resetAttempts(String serialStr) throws IOException {
         Properties properties = new Properties();
         File file = new File(loginAttemptCounter);
         if (file.exists()) {
@@ -161,7 +151,7 @@ public class LoginService {
             {
                 properties.load(in);
             }
-            properties.remove(username);
+            properties.remove(serialStr);
             try (FileOutputStream out = new FileOutputStream(file))
             {
                 properties.store(out, null);
@@ -169,34 +159,15 @@ public class LoginService {
         }
     }
 
-    private static UserType inferIsGlasac(String filename) {
-        String serial = filename.replace(".p12", "");
-
-        if (serialNumLookup("data" + File.separator + "auth" + File.separator + "glasaci_serijski_brojevi.properties", serial)) {
-            return UserType.GLASAC;
+    private static UserType inferRole(X509Certificate cert) throws Exception {
+        X500Name x500name = new JcaX509CertificateHolder(cert).getSubject();
+        RDN[] rdns = x500name.getRDNs(BCStyle.T);
+        if (rdns.length > 0) {
+            String role = IETFUtils.valueToString(rdns[0].getFirst().getValue());
+            if ("Glasac".equalsIgnoreCase(role)) return UserType.GLASAC;
+            if ("Organizator".equalsIgnoreCase(role)) return UserType.ORGANIZATOR;
         }
-
-        if (serialNumLookup("data" + File.separator + "auth" + File.separator + "organizatori_serijski_brojevi.properties", serial)) {
-            return UserType.ORGANIZATOR;
-        }
-
         return UserType.NONE;
     }
-
-    private static boolean serialNumLookup(String path, String serial) {
-        File mapFile = new File(path);
-        if (!mapFile.exists()) {
-            return false;
-        }
-
-        Properties properties = new Properties();
-        try (FileInputStream fis = new FileInputStream(mapFile)) {
-            properties.load(fis);
-            return properties.containsValue(serial);
-        } catch (IOException e) {
-            return false;
-        }
-    }
-
 }
 

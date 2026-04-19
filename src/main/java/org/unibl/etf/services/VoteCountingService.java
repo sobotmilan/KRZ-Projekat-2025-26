@@ -1,66 +1,173 @@
 package org.unibl.etf.services;
 
+import org.unibl.etf.App.App;
+import org.bouncycastle.util.encoders.Hex;
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 public class VoteCountingService {
-    private static final String voteDir = "data" + File.separator + "voting";
-    private static Scanner scanner;
-
-    static{
-        scanner = new Scanner(System.in);
-    }
-
+    private static final String BASE_DIR = "data" + File.separator + "voting";
+    private static final Scanner scanner = new Scanner(System.in);
 
     public static void manageVotings(PrivateKey orgKey) {
-        File root = new File("data" + File.separator + "voting");
+        File root = new File(BASE_DIR);
         File[] votings = root.listFiles(File::isDirectory);
+
+        if(votings == null) {
+            return;
+        }
 
         System.out.println("SPISAK SVIH GLASANJA:");
         for (File vote : votings) {
             String id = vote.getName();
             try {
-                boolean finished = canStartTally(id);
-                String status = finished ? "ZAVRSENO" : "U TOKU";
-                System.out.println(id + " " + status);
-            } catch (IOException e) {}
+                Properties properties = MetadataService.loadAndVerifyMetadata(id);
+                String status = getVotingStatus(properties);
+                System.out.printf("%s - %s (%s) -- %s\n", id, properties.getProperty("title"), status, properties.getProperty("description"));
+            } catch (Exception e) {}
         }
+
         System.out.println("0. Nazad");
-        System.out.print("Unesite ID glasanja za brojanje: ");
+        System.out.print("Unesite ID glasanja: ");
         String targetId = scanner.nextLine();
 
         if (!targetId.equals("0")) {
             try {
-                if (canStartTally(targetId)) {
+                Properties properties = MetadataService.loadAndVerifyMetadata(targetId);
+                String status = getVotingStatus(properties);
+
+                if (!status.equals("ZAVRSENO")) {
+                    System.out.println("Glasanje je " + status.toLowerCase() + ". Brojanje/pregled je moguc tek nakon zavrsetka.");
+                    return;
+                }
+
+                System.out.println("1. Pokreni brojanje glasova (generise novi izvjestaj)");
+                System.out.println("2. Pregledaj postojeci izvjestaj (verifikuje integritet)");
+                System.out.print("Vas izbor: ");
+                String subChoice = scanner.nextLine();
+
+                if ("1".equals(subChoice)) {
                     countVotesAndGenerateReport(targetId, orgKey);
-                } else {
-                    System.out.println("Glasanje jos uvijek traje!");
+                } else if ("2".equals(subChoice)) {
+                    verifyAndDisplayReport(targetId);
                 }
             } catch (Exception e) {
-                System.out.println("Izuzetak " + e.getMessage());
+                System.out.println("Greska: " + e.getMessage());
             }
         }
     }
 
-    public static Map<String, Integer> countVotes(String votingId, PrivateKey organizatorPrivateKey) throws Exception {
+    private static void generateReport(String votingId, Map<String, Integer> results, PrivateKey organizerPKey) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        sb.append("IZVJESTAJ O GLASANJU:\n");
+        sb.append("ID Glasanja: ").append(votingId).append("\n");
+        sb.append("-------------------------------------------\n");
+        results.forEach((candidate, count) -> sb.append(candidate).append(": ").append(count).append(" glasova\n"));
+        sb.append("-------------------------------------------\n");
+
+        byte[] contentBytes = sb.toString().getBytes(StandardCharsets.UTF_8);
+        String signatureHex = VotingService.signVote(contentBytes, organizerPKey);
+        byte[] signatureBytes = Hex.decode(signatureHex);
+
+        File reportFile = new File(BASE_DIR + File.separator + votingId + File.separator + "rezultati.rep");
+        try (DataOutputStream dos = new DataOutputStream(new FileOutputStream(reportFile))) {
+            dos.writeInt(contentBytes.length);
+            dos.write(contentBytes);
+            dos.writeInt(signatureBytes.length);
+            dos.write(signatureBytes);
+        }
+    }
+
+    private static void verifyAndDisplayReport(String votingId) {
+        File reportFile = new File(BASE_DIR + File.separator + votingId + File.separator + "rezultati.rep");
+
+        if (!reportFile.exists()) {
+            System.out.println("Izvjestaj nije pronadjen. Prvo pokrenite brojanje.");
+            return;
+        }
+
+        try (DataInputStream dis = new DataInputStream(new FileInputStream(reportFile))) {
+            byte[] contentBytes = new byte[dis.readInt()];
+            dis.readFully(contentBytes);
+
+            byte[] signatureBytes = new byte[dis.readInt()];
+            dis.readFully(signatureBytes);
+
+            var orgCert = App.loadOrganizerCert(votingId);
+            boolean isValid = verifySignature(contentBytes, Hex.toHexString(signatureBytes), orgCert.getPublicKey());
+
+            if (isValid) {
+                System.out.println();
+                System.out.print(new String(contentBytes, StandardCharsets.UTF_8));
+                System.out.println();
+                System.out.println("STATUS POTPISA: Autentican i netaknut");
+            } else {
+                System.out.println("NEMOGUCE VERIFIKOVATI AUTENTICNOST I INTEGRITET IZVJESTAJA!");
+            }
+        } catch (EOFException e) {
+            System.out.println("STRUKTURALNA GRESKA: Fajl je skracen ili ostecen!");
+            System.out.println("NEMOGUCE VERIFIKOVATI AUTENTICNOST I INTEGRITET IZVJESTAJA!");
+        } catch (Exception e) {
+            System.out.println("Greska pri citanju izvjestaja: " + e.getMessage());
+            System.out.println("NEMOGUCE VERIFIKOVATI AUTENTICNOST I INTEGRITET IZVJESTAJA!");
+        }
+    }
+
+    private static boolean verifySignature(byte[] data, String signatureHex, PublicKey publicKey) {
+        try {
+            java.security.Signature sig = java.security.Signature.getInstance("SHA256withRSA", "BC");
+            sig.initVerify(publicKey);
+            sig.update(data);
+
+            byte[] signatureBytes = org.bouncycastle.util.encoders.Hex.decode(signatureHex);
+
+            return sig.verify(signatureBytes);
+        } catch (Exception e) {
+            System.out.println("Greska pri kriptografskoj verifikaciji: " + e.getMessage());
+            return false;
+        }
+    }
+
+    private static String getVotingStatus(Properties p) {
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime start = LocalDateTime.parse(p.getProperty("startTime"));
+        LocalDateTime end = LocalDateTime.parse(p.getProperty("endTime"));
+        if (now.isBefore(start)) return "NIJE POCELO";
+        if (now.isAfter(end)) return "ZAVRSENO";
+        return "U TOKU";
+    }
+
+    public static Map<String, Integer> countVotes(String votingId, PrivateKey organizatorPrivateKey) {
         Map<String, Integer> results = new HashMap<>();
-        File votesDir = new File(voteDir + File.separator + votingId + File.separator + "votes");
+        File votesDir = new File(BASE_DIR + File.separator + votingId + File.separator + "ballots");
 
         if (!votesDir.exists()) {
+            System.out.println("Nema pristiglih glasova za ovo glasanje.");
             return results;
         }
 
+        int corruptedBallotCounter = 0;
         for (File voteFile : Objects.requireNonNull(votesDir.listFiles())) {
             if (voteFile.isFile() && voteFile.getName().endsWith(".vote")) {
-                String vote = decryptVote(voteFile, organizatorPrivateKey);
-                results.put(vote, results.getOrDefault(vote, 0) + 1);
+                try {
+                    String vote = decryptVote(voteFile, organizatorPrivateKey);
+                    results.put(vote, results.getOrDefault(vote, 0) + 1);
+                } catch (Exception e) {
+                    corruptedBallotCounter++;
+                    System.out.println("UPOZORENJE: Preskocen ostecen glas: " + voteFile.getName());
+                }
             }
+        }
+
+        if (corruptedBallotCounter > 0) {
+            System.out.println("Ukupno nevazecih/ostecenih glasova = " + corruptedBallotCounter);
         }
         return results;
     }
@@ -92,50 +199,18 @@ public class VoteCountingService {
         }
     }
 
-    private static void generateReport(String votingId, Map<String, Integer> results, PrivateKey organizerPKey) throws Exception {
-        StringBuilder reportBuilder = new StringBuilder();
-        reportBuilder.append("IZVJEŠTAJ O GLASANJU:\n");
-        reportBuilder.append("ID Glasanja: ").append(votingId).append("\n");
-        reportBuilder.append("-------------------------------------------\n");
-
-        results.forEach((candidate, count) -> {
-            reportBuilder.append(candidate).append(": ").append(count).append(" glasova\n");
-        });
-
-        reportBuilder.append("-------------------------------------------\n");
-        String reportContent = reportBuilder.toString();
-
-        String signature = VotingService.signVote(reportContent.getBytes(), organizerPKey);
-
-        File reportFile = new File(voteDir + File.separator + votingId + File.separator + "izvjestaj_glasanja.txt");
-        try (PrintWriter out = new PrintWriter(new BufferedWriter(new FileWriter(reportFile)))) {
-            out.println(reportContent);
-            out.println(signature);
-        }
-    }
-
     public static void countVotesAndGenerateReport(String votingId, PrivateKey organizerPrivateKey) throws Exception {
         Map<String, Integer> results = countVotes(votingId, organizerPrivateKey);
+
+        System.out.println("REZULTATI GLASANJA:");
+        if (results.isEmpty()) {
+            System.out.println("Nema vazecih glasova za prikazati.");
+        } else {
+            results.forEach((candidate, count) -> System.out.printf("%-16s : %d glas(a)\n", candidate, count));
+        }
 
         generateReport(votingId, results, organizerPrivateKey);
 
         System.out.println("Proces brojanja glasova je sada zavrsen. Izvjestaj je generisan i potpisan.");
-    }
-
-    public static boolean canStartTally(String votingId) throws IOException {
-        File metaFile = new File(voteDir + File.separator + votingId + File.separator + "metadata.properties");
-        if (!metaFile.exists()) {
-            throw new FileNotFoundException("Metapodaci za glasanje sa ovim glasackim ID-jem ne postoje!");
-        }
-
-        Properties properties = new Properties();
-        try (FileInputStream fis = new FileInputStream(metaFile)) {
-            properties.load(fis);
-        }
-
-        String endTimeAsString = properties.getProperty("endTime");
-        LocalDateTime endTime = LocalDateTime.parse(endTimeAsString, DateTimeFormatter.ISO_LOCAL_DATE_TIME);
-        
-        return LocalDateTime.now().isAfter(endTime);
     }
 }

@@ -1,15 +1,13 @@
 package org.unibl.etf.App;
 
 import org.unibl.etf.services.*;
-import org.unibl.etf.utility.DigestCalculator;
 import org.unibl.etf.utility.Utilities;
 
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
-import java.io.IOException;
-import java.nio.file.Files;
 import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
@@ -21,7 +19,7 @@ public class App {
     public static Scanner scanner;
     private String currentUser;
     private PrivateKey voterPrivateKey;
-    private static final String voteDir = "data" + File.separator + "voting";
+    private PublicKey voterPublicKey;
 
     static{
         scanner = new Scanner(System.in);
@@ -55,8 +53,26 @@ public class App {
     }
 
     private void loginHandler() {
+        scanner.nextLine(); // Clear buffer
+
+        System.out.println("====== JVote ======");
+        System.out.println("1. Glasac");
+        System.out.println("2. Organizator");
+        System.out.print("Vas izbor: ");
+
+        int roleChoice = scanner.nextInt();
         scanner.nextLine();
 
+        if (roleChoice == 1) {
+            voterLoginForm();
+        } else if (roleChoice == 2) {
+            organizerLoginForm();
+        } else {
+            System.out.println("Neispravan odabir uloge.");
+        }
+    }
+
+    private void voterLoginForm() {
         System.out.println("Za pocetak, molimo unesite Vas digitalni sertifikat, tako sto cete ili unijeti apsolutnu putanju do Vaseg sertifikata, ili tako sto cete iz GUI prozora vaseg odabranog file explorera prevuci ikonu kojom je Vas sertifikat predstavljen u ovaj prozor.");
         String userCertPath = scanner.nextLine().replace("\"", "").trim();
         File userCertFile = new File(userCertPath);
@@ -73,35 +89,56 @@ public class App {
         String password = scanner.nextLine();
 
         try {
-            UserType type = LoginService.login(username, password, userCertFile);
-
-            PrivateKey privKey = Utilities.extractPrivKeyFromFile(userCertFile,password);
-            X509Certificate userCert = Utilities.extractCertificateFromFile(userCertFile,password);
-
-            switch(type) {
-                case GLASAC:
-                    this.voterPrivateKey = privKey;
-                    launchVoterMenu(username);
-                    break;
-                case ORGANIZATOR:
-                    launchOrganizerMenu(username, privKey, userCert);
-                    break;
-                default:
-                    System.out.println("NEPOZNATA ULOGA KORISNIKA U SISTEMU!");
-                    break;
+            if(LoginService.login(password, userCertFile, UserType.GLASAC, username)){
+                this.voterPrivateKey = Utilities.extractPrivKeyFromFile(userCertFile,password);
+                this.voterPublicKey = Utilities.extractPubKeyFromFile(userCertFile,password);
+                launchVoterMenu(username);
             }
-        }catch(Exception e) {
-            System.out.println("NEUSPJESNA PRIJAVA! " + e.getMessage());
+        } catch(Exception e) {
+            if(!"LOGIN_FAIL".equals(e.getMessage())) {
+                System.out.println("GRESKA: " + e.getMessage());
+            }
+        }
+    }
+
+    private void organizerLoginForm() {
+        System.out.println("Za pocetak, molimo unesite Vas digitalni sertifikat, tako sto cete ili unijeti apsolutnu putanju do Vaseg sertifikata, ili tako sto cete iz GUI prozora vaseg odabranog file explorera prevuci ikonu kojom je Vas sertifikat predstavljen u ovaj prozor.");
+        String userCertPath = scanner.nextLine().replace("\"", "").trim();
+        File userCertFile = new File(userCertPath);
+
+        if(!userCertFile.exists()) {
+            System.out.println("Neispravno unijeta putanja do digitalnog sertifikata.");
+            return;
+        }
+
+        System.out.println("Molimo unesite Vase kredencijale za prijavu na sistem:");
+        System.out.print("Naziv organizacije: ");
+        String orgName = scanner.nextLine();
+        System.out.print("Identifikator organizatora: ");
+        String orgId = scanner.nextLine();
+        System.out.print("Lozinka: ");
+        String password = scanner.nextLine();
+
+        try {
+            if (LoginService.login(password, userCertFile, UserType.ORGANIZATOR, orgName, orgId)) {
+                PrivateKey privKey = Utilities.extractPrivKeyFromFile(userCertFile, password);
+                X509Certificate cert = Utilities.extractCertificateFromFile(userCertFile, password);
+                launchOrganizerMenu(privKey, cert);
+            }
+        } catch (Exception e) {
+            if(!"LOGIN_FAIL".equals(e.getMessage())) {
+                System.out.println("GRESKA: " + e.getMessage());
+            }
         }
     }
 
     private void regHandler() {
         System.out.println("Dobrodosli u uslugu JVote! Kako bismo uspjesno registrovali Vas nalog na sistemu, neophodno nam je nekoliko podataka o Vama. Za pocetak:");
-        System.out.println("Da li ste Vi organizator ili glasac? (Unijeti odgovarajuci redni broj odabrane opcije)");
-        System.out.println("1. Ja sam organizator glasanja.");
-        System.out.println("2. Ja sam glasac.");
         int accTypeChoice = -1;
         do {
+            System.out.println("Da li ste Vi organizator ili glasac? (Unijeti odgovarajuci redni broj odabrane opcije)");
+            System.out.println("1. Ja sam organizator glasanja.");
+            System.out.println("2. Ja sam glasac.");
             System.out.print("Vas odabir: ");
             accTypeChoice = scanner.nextInt();
             switch (accTypeChoice) {
@@ -119,10 +156,10 @@ public class App {
 
     private void launchVoterMenu(String username) {
         System.out.println("Dobrodosli! Odaberite jednu od ponudjenih opcija ispod:");
-        System.out.println("1. Pregled aktivnih glasanja i glasanje");
-        System.out.println("2. Verifikacija glasa");
-        System.out.println("0. Odjava");
         while (true) {
+            System.out.println("1. Pregled aktivnih glasanja i glasanje");
+            System.out.println("2. Verifikacija glasa");
+            System.out.println("0. Odjava");
             System.out.print("Vas izbor: ");
             int choice = scanner.nextInt();
             scanner.nextLine();
@@ -131,7 +168,7 @@ public class App {
                     listActiveVotings(username);
                     break;
                 case 2:
-                    verifyMyVoteUI(username);
+                    verifyMyVoteUI();
                     break;
                 case 0:
                     this.voterPrivateKey = null;
@@ -156,31 +193,31 @@ public class App {
             return;
         }
 
-        System.out.println("Glasanja u kojima mozete ucestvovati:");
-        List<String> votings = new ArrayList<>();
 
-        for (File folder : votingsFolders) {
-            String votingId = folder.getName();
-            try {
-                Properties properties = MetadataService.loadAndVerifyMetadata(votingId);
-                if (properties == null) {
-                    continue;
-                }
-
-                if (VotingService.votingIsActive(votingId)) {
-                    votings.add(votingId);
-                    System.out.printf("%d. %s - %s\n", votings.size(), votingId, properties.getProperty("title"));
-                }
-            } catch (Exception e) {}
-        }
-
-        if (votings.isEmpty()) {
-            System.out.println("Nema aktivnih glasanja u ovom trenutku.");
-            return;
-        }
-
-        System.out.println("0. Nazad");
         while(true) {
+            List<String> votings = new ArrayList<>();
+            System.out.println("Glasanja u kojima mozete ucestvovati:");
+            for (File folder : votingsFolders) {
+                String votingId = folder.getName();
+                try {
+                    Properties properties = MetadataService.loadAndVerifyMetadata(votingId);
+                    if (properties == null) {
+                        continue;
+                    }
+
+                    if (VotingService.votingIsActive(votingId)) {
+                        votings.add(votingId);
+                        System.out.printf("%d. %s - %s\n", votings.size(), votingId, properties.getProperty("title"));
+                    }
+                } catch (Exception e) {}
+            }
+
+            if (votings.isEmpty()) {
+                System.out.println("Nema aktivnih glasanja u ovom trenutku.");
+                return;
+            }
+
+            System.out.println("0. Nazad");
             System.out.print("Vas odabir: ");
             try {
                 int choice = Integer.parseInt(scanner.nextLine());
@@ -215,39 +252,29 @@ public class App {
         }
     }
 
-    private void verifyMyVoteUI(String username) {
-        System.out.print("Unesite ID glasanja: ");
+    private void verifyMyVoteUI() {
+        System.out.print("Unesite ID glasanja (npr. d74825e0): ");
         String vId = scanner.nextLine();
 
-        String receipt = VotingService.getVoteFilename(username, vId);
-
-        if (VotingService.verifyVotePresence(vId, receipt)) {
-            System.out.println("Vas glas je prisutan i potvrdjen.");
-            System.out.println("Identifikator fajla: " + receipt + ".vote");
-        } else {
-            System.out.println("Glas sa vasim parametrima nije pronadjen.");
-        }
-    }
-
-    private boolean verifyVoteIntegrity(String votingId, String username) {
-        String expectedFileName = VotingService.getVoteFilename(username, votingId);
-        File voteFile = new File(voteDir + File.separator + votingId + File.separator + "ballots" + File.separator + expectedFileName + ".vote");
-
-        if (!voteFile.exists()) return false;
+        System.out.print("Unesite vas jedinstveni identifikator glasa (UUID): ");
+        String vUuid = scanner.nextLine();
 
         try {
-            byte[] fileBytes = Files.readAllBytes(voteFile.toPath());
-            String currentHash = DigestCalculator.SHA256(fileBytes);
-            return true;
-        } catch (IOException e) {
-            return false;
+
+            if (VotingService.verifyVotePresence(vId, vUuid, this.voterPublicKey)) {
+                System.out.println("VERIFIKACIJA USPJESNA: Vas glas je autentican i netaknut.");
+            } else {
+                System.out.println("VERIFIKACIJA NEUSPJESNA: Glas nije pronadjen ili je integritet narusen!");
+            }
+        } catch (Exception e) {
+            System.out.println("Greska pri pristupu kljucevima: " + e.getMessage());
         }
     }
 
-    private X509Certificate loadOrganizerCert(String votingId) throws Exception {
-        File certFile = new File("data" + File.separator + "voting" + File.separator + votingId + File.separator + "organizer.cer");
+    public static X509Certificate loadOrganizerCert(String votingId) throws Exception {
+        File certFile = new File("data" + File.separator + "voting" + File.separator + votingId + File.separator + "organizator.cer");
         if (!certFile.exists()) {
-            throw new FileNotFoundException("Sertifikat organizatora nije pronađen za ovo glasanje!");
+            throw new FileNotFoundException("Sertifikat organizatora nije pronadjen za ovo glasanje!");
         }
 
         try (FileInputStream fis = new FileInputStream(certFile)) {
@@ -256,13 +283,13 @@ public class App {
         }
     }
 
-    private void launchOrganizerMenu(String username, PrivateKey orgKey, X509Certificate orgCert) {
+    private void launchOrganizerMenu(PrivateKey orgKey, X509Certificate orgCert) {
         System.out.println("Odaberite jednu od ponudjenih opcija za rad:");
-        System.out.println("1. Kreiraj novo glasanje");
-        System.out.println("2. Pregledaj rezultate završenih glasanja");
-        System.out.println("0. Odjava");
         while (true) {
-            System.out.print("Vaš izbor: ");
+            System.out.println("1. Kreiraj novo glasanje");
+            System.out.println("2. Pregledaj rezultate zavrsenih glasanja");
+            System.out.println("0. Odjava");
+            System.out.print("Vas izbor: ");
             try {
                 int choice = Integer.parseInt(scanner.nextLine());
                 switch (choice) {
@@ -278,7 +305,7 @@ public class App {
                         System.out.println("Neispravan izbor.");
                 }
             } catch (Exception e) {
-                System.out.println("Greška: " + e.getMessage());
+                System.out.println("Greska: " + e.getMessage());
             }
         }
     }

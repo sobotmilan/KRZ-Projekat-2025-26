@@ -64,7 +64,7 @@ public class RootCAHandler {
 
     public static RootCA loadRootCA() throws KeyStoreException, NoSuchProviderException, IOException, CertificateException, NoSuchAlgorithmException, UnrecoverableEntryException {
         KeyStore ks = KeyStore.getInstance("PKCS12", "BC");
-        char[] pass = "AkoCitasOvoOkreniSeIZaboraviStaSiProcitao".toCharArray();
+        char[] pass = "VeomaBezbjednaLozinka".toCharArray();
 
         try (FileInputStream fis = new FileInputStream("data" + File.separator + "ca" + File.separator + "rootCA.p12")) {
             ks.load(fis, pass);

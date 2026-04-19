@@ -25,7 +25,7 @@ public class VoterReg {
             RegService.registerNewUser(username, password, true, firstName, lastName);
             System.out.println("Registracija uspjesna!");
         }catch(Exception e) {
-            System.err.println("Doslo je do problema prilikom registracije kao glasac.\n" + e.getMessage() + "\nPrintStackTrace poziv je ispod:");
+            System.out.println("Doslo je do problema prilikom registracije kao glasac.\n" + e.getMessage() + "\nPrintStackTrace poziv je ispod:");
             e.printStackTrace();
         }
     }

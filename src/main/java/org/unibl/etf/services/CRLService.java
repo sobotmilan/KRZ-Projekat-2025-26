@@ -18,27 +18,22 @@ import java.util.Date;
 import java.util.List;
 
 public class CRLService {
-    private static final String revocationDir = "data" + File.separator + "ca" + File.separator;
-
-    public void revokeCertificate(X509Certificate userCert, ChildCAAuthority auth, String fileName) throws Exception {
-        X509v2CRLBuilder crlBuilder = new X509v2CRLBuilder(new X500Name(auth.childCert().getSubjectX500Principal().getName()), new Date());
-
-        crlBuilder.addCRLEntry(userCert.getSerialNumber(), new Date(), CRLReason.privilegeWithdrawn);
-
-        ContentSigner signer = new JcaContentSignerBuilder("SHA256WithRSA")
-                .setProvider("BC").build(auth.pKey());
-
-        X509CRL crl = new JcaX509CRLConverter()
-                .setProvider("BC").getCRL(crlBuilder.build(signer));
-
-        try (FileOutputStream fos = new FileOutputStream("data/ca/" + fileName)) {
-            fos.write(crl.getEncoded());
-        }
-    }
+    private static final String revocationDir = "data" + File.separator + "crl" + File.separator;
 
     public void addSerialToFile(BigInteger serial, boolean isGlasac) throws IOException {
         String fileName = isGlasac ? "glasaci.txt" : "organizatori.txt";
-        try (PrintWriter out = new PrintWriter(new BufferedWriter(new FileWriter(revocationDir + fileName, true)))) {
+        File revocationFile = new File(revocationDir + fileName);
+
+        if (revocationFile.getParentFile() != null) {
+            revocationFile.getParentFile().mkdirs();
+        }
+
+        List<BigInteger> postojeci = loadRevokedSerials(isGlasac);
+        if (postojeci.contains(serial)) {
+            return;
+        }
+
+        try (PrintWriter out = new PrintWriter(new BufferedWriter(new FileWriter(revocationFile, true)))) {
             out.println(serial.toString());
         }
     }
@@ -46,7 +41,9 @@ public class CRLService {
     private List<BigInteger> loadRevokedSerials(boolean isGlasac) throws IOException {
         List<BigInteger> serials = new ArrayList<>();
         File file = new File(revocationDir + (isGlasac ? "glasaci.txt" : "organizatori.txt"));
-        if (!file.exists()) return serials;
+        if (!file.exists()) {
+            return serials;
+        }
 
         try (BufferedReader br = new BufferedReader(new FileReader(file))) {
             String line;
@@ -69,7 +66,11 @@ public class CRLService {
         X509CRL crl = new JcaX509CRLConverter().setProvider("BC").getCRL(crlBuilder.build(signer));
 
         String fileName = isGlasac ? "glasac.crl" : "organizator.crl";
-        try (FileOutputStream fos = new FileOutputStream(revocationDir + fileName)) {
+        File revocationFile = new File(revocationDir + fileName);
+        if (revocationFile.getParentFile() != null) {
+            revocationFile.getParentFile().mkdirs();
+        }
+        try (FileOutputStream fos = new FileOutputStream(revocationFile)) {
             fos.write(crl.getEncoded());
         }
     }

@@ -23,7 +23,7 @@ public class OrgReg {
             RegService.registerNewUser(orgID,password,false,nazivOrg);
             System.out.println("Registracija uspjesna!");
         }catch(Exception e) {
-            System.err.println("Doslo je do problema prilikom registracije kao organizator glasanja.\n" + e.getMessage() + "\nPrintStackTrace poziv je ispod:");
+            System.out.println("Doslo je do problema prilikom registracije kao organizator glasanja.\n" + e.getMessage() + "\nPrintStackTrace poziv je ispod:");
             e.printStackTrace();
         }
     }

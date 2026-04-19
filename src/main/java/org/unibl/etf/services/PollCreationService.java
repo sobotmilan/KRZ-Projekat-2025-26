@@ -48,11 +48,11 @@ public class PollCreationService {
 
             System.out.println("Glasanje je uspjesno kreirano sa ID: " + votingId);
         } catch (Exception e) {
-            System.err.println("Greska: " + e.getMessage());
+            System.out.println("Greska: " + e.getMessage());
         }
     }
 
-    private void exportPublicCert(String votingID, X509Certificate cert) throws Exception {
+    private static void exportPublicCert(String votingID, X509Certificate cert) throws Exception {
         File dir = new File("data" + File.separator + "voting" + File.separator + votingID);
         dir.mkdirs();
         try(FileOutputStream fos = new FileOutputStream(new File(dir, "organizator.cer"))) {

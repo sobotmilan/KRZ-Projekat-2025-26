@@ -14,10 +14,7 @@ import org.bouncycastle.operator.OperatorCreationException;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.unibl.etf.pki.*;
 
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.io.IOException;
+import java.io.*;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -31,25 +28,26 @@ import java.util.Date;
 import java.util.Properties;
 
 public class RegService {
-    public static ChildCAAuthority loadAuthority(boolean isGlasac) throws IOException, KeyStoreException, NoSuchProviderException, CertificateException, NoSuchAlgorithmException, UnrecoverableEntryException {
+    public static ChildCAAuthority loadAuthority(boolean isGlasac) throws Exception {
         String fileName = isGlasac ? "glasacCA.p12" : "organizatorCA.p12";
         String alias = isGlasac ? "GlasacCA" : "OrganizatorCA";
-        char[] pass = "AkoCitasOvoOkreniSeIZaboraviStaSiProcitao".toCharArray();
+        char[] pass = "VeomaBezbjednaLozinka".toCharArray();
 
         KeyStore ks = KeyStore.getInstance("PKCS12", "BC");
-        try(FileInputStream fis = new FileInputStream("data" + File.separator + "ca" + File.separator + fileName)) {
-            ks.load(fis,pass);
+        try (FileInputStream fis = new FileInputStream("data/ca/" + fileName)) {
+            ks.load(fis, pass);
         }
 
         KeyStore.PrivateKeyEntry entry = (KeyStore.PrivateKeyEntry) ks.getEntry(alias, new KeyStore.PasswordProtection(pass));
+        java.security.cert.Certificate[] chain = entry.getCertificateChain();
 
-        X509Certificate subCert = (X509Certificate) entry.getCertificate();
-        X509Certificate rootCert = (X509Certificate) entry.getCertificateChain()[1];
+        X509Certificate child = (X509Certificate) chain[0];
+        X509Certificate root = (X509Certificate) chain[1];
 
-        return new ChildCAAuthority(entry.getPrivateKey(), subCert, rootCert);
+        return new ChildCAAuthority(entry.getPrivateKey(), child, root);
     }
 
-    public static void registerNewUser(String identity, String password, boolean isGlasac, String... extras) throws IOException, KeyStoreException, NoSuchProviderException, CertificateException, NoSuchAlgorithmException, UnrecoverableEntryException, OperatorCreationException {
+    public static void registerNewUser(String identity, String password, boolean isGlasac, String... extras) throws Exception {
         File userDirectory = new File("data" + File.separator + "users");
         if(!userDirectory.exists()) {
             userDirectory.mkdirs();
@@ -65,22 +63,29 @@ public class RegService {
 
         X500NameBuilder nameBuilder = new X500NameBuilder(BCStyle.INSTANCE);
         nameBuilder.addRDN(BCStyle.C, "BA");
-        nameBuilder.addRDN(BCStyle.CN, identity);
-        nameBuilder.addRDN(BCStyle.O, "UNIBL");
 
         if (isGlasac) {
+            nameBuilder.addRDN(BCStyle.CN, identity);
+            nameBuilder.addRDN(BCStyle.O, "UNIBL");
             nameBuilder.addRDN(BCStyle.T, "Glasac");
+
             if(extras.length < 2) {
-                throw new UnexpectedException("Nepravilan poziv metode sa nedostatkom argumenata!");
+                throw new UnexpectedException("Nedostaju ime i prezime!");
             }
             nameBuilder.addRDN(BCStyle.GIVENNAME, extras[0]);
             nameBuilder.addRDN(BCStyle.SURNAME, extras[1]);
         } else {
-            nameBuilder.addRDN(BCStyle.T, "Organizator");
             if(extras.length != 1) {
-                throw new UnexpectedException("Nepravilan poziv metode!");
+                throw new UnexpectedException("Nepravilan broj parametara!");
             }
-            nameBuilder.addRDN(BCStyle.OU, extras[0]);
+
+            String orgName = extras[0];
+            String orgID = identity;
+
+            nameBuilder.addRDN(BCStyle.CN, orgName + " " + orgID);
+            nameBuilder.addRDN(BCStyle.O, orgName);
+            nameBuilder.addRDN(BCStyle.OU, orgID);
+            nameBuilder.addRDN(BCStyle.T, "Organizator");
         }
         X500Name subject = nameBuilder.build();
 
@@ -96,27 +101,8 @@ public class RegService {
         X509Certificate userCert = new JcaX509CertificateConverter().setProvider("BC").getCertificate(certBuilder.build(signer));
 
         storeUserInKeyStore(identity,password,userKeyPair.getPrivate(),userCert,authority.childCert(),authority.rootCert());
-        mapUsernameToSerialNumber(identity,userCert.getSerialNumber(), isGlasac);
 
         System.out.println("Digitalni sertifikat uspjesno generisan i pohranjen.");
-    }
-
-    public static void mapUsernameToSerialNumber(String username, BigInteger serialNum, boolean isGlasac) throws IOException {
-        File mapFile = new File("data" + File.separator + "auth" + File.separator + (isGlasac ? "glasaci_serijski_brojevi.properties" : "organizatori_serijski_brojevi.properties"));
-        mapFile.getParentFile().mkdirs();
-
-        Properties properties = new Properties();
-        if(mapFile.exists()) {
-            try(FileInputStream fis = new FileInputStream(mapFile)) {
-                properties.load(fis);
-            }
-        }
-
-        properties.setProperty(username,serialNum.toString());
-
-        try(FileOutputStream fos = new FileOutputStream(mapFile)) {
-            properties.store(fos, "Mapiranje korisnickih imena u serijske brojeve radi povlacenja u slucaju 3 neuspjesna pokusaja prijave!");
-        }
     }
 
     private static void storeUserInKeyStore(String user, String pass, PrivateKey pKey, X509Certificate... chain ) throws IOException, KeyStoreException, NoSuchProviderException, CertificateException, NoSuchAlgorithmException, UnrecoverableEntryException {
@@ -130,24 +116,25 @@ public class RegService {
 
         try(FileOutputStream fos = new FileOutputStream(outFile)) {
             ks.store(fos,pass.toCharArray());
-            System.out.println("VAZNO!!!!!!!!!!" + "\n" + "Vas digitalni sertifikat je sacuvan kao: " + filename + ".p12\n"+ "Ovaj fajl se nalazi u folderu 'data/users/'. Prilikom prijave neophodno je da prilozite apsolutnu putanju do Vaseg sertifikata, sto ce ukljucivati i naziv samog fajla pomocu kog ce biti moguce verifikovati Vas identitet!");
         }
 
         Path exportFolder = Paths.get(System.getProperty("user.home"), ".topsecret");
-        File exportFile = exportFolder.resolve(filename).toFile();
+        File exportFile = exportFolder.resolve(filename+".p12").toFile();
 
         try {
             if (!exportFile.getParentFile().exists()) {
                 exportFile.getParentFile().mkdirs();
             }
             Files.copy(outFile.toPath(), exportFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            System.out.println("VAZNO!!!!!!!!!!");
-            System.out.println("Digitalni sertifikat je uspješno kreiran i pohranjen u interno skladiste pod nazivom: " + filename + ".p12" +".");
-            System.out.println("Rezervna kopija je takodje kreirana na lokaciji:");
-            System.out.println(exportFile.getAbsolutePath());
-            System.out.println("Molimo da pazite na ovu kopiju i ne dijelite je ni sa kim.");
+            System.out.println("\n-----------------------------------------------------------");
+            System.out.println("Registracija uspjesna!");
+            System.out.println("Serijski broj Vaseg digitalnog sertifikata: " + filename);
+            System.out.println("Kreirana su dva primjerka, jedan se nalazi u data" + File.separator + "users.");
+            System.out.println("Lokacija rezervne kopije: " + exportFile.getAbsolutePath());
+            System.out.println("NAPOMENA: Putanju rezervne kopije koristite prilikom prijave na sistem. Nemojte dijeliti ovu datoteku ni sa kim drugim.");
+            System.out.println("-----------------------------------------------------------\n");
         } catch (IOException e) {
-            System.err.println("Upozorenje: Rezervna kopija nije kreirana, ali je registracija završena.");
+            System.out.println("Upozorenje: Rezervna kopija nije kreirana, ali je registracija završena.");
         }
     }
 }

@@ -10,6 +10,7 @@ import javax.crypto.SecretKey;
 import java.io.*;
 
 import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.security.Signature;
 import java.security.cert.X509Certificate;
 
@@ -21,7 +22,7 @@ import java.util.Scanner;
 
 public class VotingService {
     private static final String voteDir = "data" + File.separator + "voting";
-    private static Scanner scanner;
+    private static final Scanner scanner;
 
     static{
         scanner = new Scanner(System.in);
@@ -168,10 +169,38 @@ public class VotingService {
         return voteFile.exists();
     }
 
-    public static boolean verifyVotePresence(String votingId, String voteUuid) {
+    public static boolean verifyVotePresence(String votingId, String voteUuid, PublicKey voterPublicKey) {
         String fileName = voteUuid.endsWith(".vote") ? voteUuid : voteUuid + ".vote";
-        File voteFilePath = new File("data/voting/" + votingId + "/ballots/" + fileName);
+        File voteFile = new File(voteDir + File.separator + votingId + File.separator + "ballots" + File.separator + fileName);
 
-        return voteFilePath.exists();
+        if (!voteFile.exists()) {
+            return false;
+        }
+
+        try (DataInputStream dis = new DataInputStream(new FileInputStream(voteFile))) {
+            int ivLen = dis.readInt();
+            dis.skipBytes(ivLen);
+
+            int keyLen = dis.readInt();
+            dis.skipBytes(keyLen);
+
+            int sigLen = dis.readInt();
+            byte[] signatureBytes = new byte[sigLen];
+            dis.readFully(signatureBytes);
+
+            int voteLen = dis.readInt();
+            byte[] encryptedVote = new byte[voteLen];
+            dis.readFully(encryptedVote);
+
+            Signature sig = Signature.getInstance("SHA256withRSA", "BC");
+            sig.initVerify(voterPublicKey);
+            sig.update(encryptedVote);
+
+            return sig.verify(signatureBytes);
+
+        } catch (Exception e) {
+            System.out.println("Greska prilikom kriptografske verifikacije: " + e.getMessage());
+            return false;
+        }
     }
 }
