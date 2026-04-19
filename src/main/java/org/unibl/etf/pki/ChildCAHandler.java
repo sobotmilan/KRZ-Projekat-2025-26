@@ -8,8 +8,10 @@ import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.unibl.etf.utility.ConfigManager;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.math.BigInteger;
@@ -17,6 +19,7 @@ import java.security.*;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.Date;
+import java.util.Properties;
 
 public class ChildCAHandler {
     private final RootCA root;
@@ -70,7 +73,7 @@ public class ChildCAHandler {
         KeyStore ks = KeyStore.getInstance("PKCS12", "BC");
         ks.load(null,null);
 
-        char[] pass = "VeomaBezbjednaLozinka".toCharArray();
+        char[] pass = ConfigManager.getCAPassword();
 
         java.security.cert.Certificate[] certChain = {certi, root.cert()};
         ks.setKeyEntry(alias,pKey,pass,certChain);

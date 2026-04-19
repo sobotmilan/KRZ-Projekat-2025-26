@@ -53,7 +53,7 @@ public class App {
     }
 
     private void loginHandler() {
-        scanner.nextLine(); // Clear buffer
+        scanner.nextLine();
 
         System.out.println("====== JVote ======");
         System.out.println("1. Glasac");

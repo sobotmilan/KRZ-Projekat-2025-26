@@ -11,6 +11,7 @@ import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.OperatorCreationException;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.unibl.etf.utility.ConfigManager;
 
 import java.io.*;
 import java.math.BigInteger;
@@ -18,6 +19,7 @@ import java.security.*;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.Date;
+import java.util.Properties;
 
 public class RootCAHandler {
     public static void generateRootCA() throws NoSuchProviderException, NoSuchAlgorithmException, IOException, OperatorCreationException, CertificateException, KeyStoreException, SignatureException, InvalidKeyException {
@@ -40,20 +42,30 @@ public class RootCAHandler {
         rootCert.verify(rootKeyPair.getPublic());
         System.out.println("Root CA verified successfully!");
 
+        char[] pass = ConfigManager.getCAPassword();
+
         File dir = new File("data" + File.separator + "ca");
         dir.mkdirs();
 
         KeyStore ks = KeyStore.getInstance("PKCS12", "BC");
         ks.load(null,null);
-
-        char[] pass = "VeomaBezbjednaLozinka".toCharArray();
         ks.setKeyEntry("rootCA", rootKeyPair.getPrivate(), pass, new java.security.cert.Certificate[]{rootCert});
 
         try (FileOutputStream fos = new FileOutputStream(dir + File.separator + "rootCA.p12")) {
             ks.store(fos,pass);
         }
+    }
 
+    public static RootCA loadRootCA() throws KeyStoreException, NoSuchProviderException, IOException, CertificateException, NoSuchAlgorithmException, UnrecoverableEntryException {
+        KeyStore ks = KeyStore.getInstance("PKCS12", "BC");
+        char[] pass = ConfigManager.getCAPassword();
 
+        try (FileInputStream fis = new FileInputStream("data" + File.separator + "ca" + File.separator + "rootCA.p12")) {
+            ks.load(fis, pass);
+            KeyStore.PasswordProtection keyPass = new KeyStore.PasswordProtection(pass);
+            KeyStore.PrivateKeyEntry rootEntry = (KeyStore.PrivateKeyEntry) ks.getEntry("rootCA", keyPass);
+            return new RootCA(rootEntry.getPrivateKey(), (X509Certificate) rootEntry.getCertificate());
+        }
     }
 
     private static KeyPair generateRSAKeyPair(int size) throws NoSuchProviderException, NoSuchAlgorithmException {
@@ -62,17 +74,5 @@ public class RootCAHandler {
         return kpg.generateKeyPair();
     }
 
-    public static RootCA loadRootCA() throws KeyStoreException, NoSuchProviderException, IOException, CertificateException, NoSuchAlgorithmException, UnrecoverableEntryException {
-        KeyStore ks = KeyStore.getInstance("PKCS12", "BC");
-        char[] pass = "VeomaBezbjednaLozinka".toCharArray();
 
-        try (FileInputStream fis = new FileInputStream("data" + File.separator + "ca" + File.separator + "rootCA.p12")) {
-            ks.load(fis, pass);
-
-            KeyStore.PasswordProtection keyPass = new KeyStore.PasswordProtection(pass);
-            KeyStore.PrivateKeyEntry rootEntry = (KeyStore.PrivateKeyEntry) ks.getEntry("rootCA", keyPass);
-
-            return new RootCA(rootEntry.getPrivateKey(), (X509Certificate) rootEntry.getCertificate());
-        }
-    }
 }

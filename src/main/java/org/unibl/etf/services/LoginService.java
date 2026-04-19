@@ -20,10 +20,10 @@ public class LoginService {
     public static boolean login(String password, File p12File, UserType type, String... extras) throws Exception {
         String serialAsStr = p12File.getName().replace(".p12", "");
         boolean isGlasac = (type == UserType.GLASAC);
-
         ChildCAAuthority auth = RegService.loadAuthority(isGlasac);
 
         KeyStore ks = KeyStore.getInstance("PKCS12", "BC");
+
         try (FileInputStream fis = new FileInputStream(p12File)) {
             ks.load(fis, password.toCharArray());
         } catch (Exception e) {
@@ -57,7 +57,7 @@ public class LoginService {
                 throw new Exception("Ovaj sertifikat nije namijenjen za ovu vrstu prijave!");
             }
         } catch (Exception e) {
-            loginFail(serialAsStr, isGlasac, auth, e.getMessage());
+            System.out.println("NEUSPJESNA PRIJAVA! " + e.getMessage());
             throw new Exception("LOGIN_FAIL");
         }
 
@@ -108,6 +108,22 @@ public class LoginService {
         }
     }
 
+    private static boolean isRevokedBySerial(String serialStr, boolean isGlasac) {
+        String crlListPath = "data" + File.separator + "crl" + File.separator + (isGlasac ? "glasac.crl" : "organizator.crl");
+        File crlFile = new File(crlListPath);
+
+        if (!crlFile.exists()) return false;
+
+        try (FileInputStream fis = new FileInputStream(crlFile)) {
+            CertificateFactory cf = CertificateFactory.getInstance("X.509", "BC");
+            X509CRL crlList = (X509CRL) cf.generateCRL(fis);
+            BigInteger serial = new BigInteger(serialStr);
+            return crlList.getRevokedCertificate(serial) != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private static void loginFail(String serialStr, boolean isGlasac, ChildCAAuthority auth, String internalMessage) throws Exception {
         System.out.println("NEUSPJESNA PRIJAVA! " + internalMessage);
 
@@ -134,6 +150,11 @@ public class LoginService {
         }
 
         if (numberOfFails >= 3) {
+            if (isRevokedBySerial(serialStr, isGlasac)) {
+                return;
+            }
+
+
             System.out.println("Treca neuspjesna prijava. Povlacenje digitalnog sertifikata '" + serialStr + "' u toku.");
 
             BigInteger serial = new BigInteger(serialStr);

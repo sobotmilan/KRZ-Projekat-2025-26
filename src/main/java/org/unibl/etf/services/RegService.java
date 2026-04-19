@@ -28,10 +28,22 @@ import java.util.Date;
 import java.util.Properties;
 
 public class RegService {
+    private static final String CONFIG_PATH = "data" + File.separator + "config.properties";
+
+    private static char[] getCAPassword() throws IOException {
+        Properties properties = new Properties();
+        try (FileInputStream fis = new FileInputStream(CONFIG_PATH)) {
+            properties.load(fis);
+        }
+        String pass = properties.getProperty("ca.keystore.pass");
+        if (pass == null) throw new IOException("CA password missing in config!");
+        return pass.toCharArray();
+    }
+
     public static ChildCAAuthority loadAuthority(boolean isGlasac) throws Exception {
         String fileName = isGlasac ? "glasacCA.p12" : "organizatorCA.p12";
         String alias = isGlasac ? "GlasacCA" : "OrganizatorCA";
-        char[] pass = "VeomaBezbjednaLozinka".toCharArray();
+        char[] pass = getCAPassword();
 
         KeyStore ks = KeyStore.getInstance("PKCS12", "BC");
         try (FileInputStream fis = new FileInputStream("data/ca/" + fileName)) {

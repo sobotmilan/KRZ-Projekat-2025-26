@@ -1,6 +1,7 @@
 package org.unibl.etf.pki;
 
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.unibl.etf.utility.ConfigManager;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -13,29 +14,31 @@ public class CAMain {
     public static void main(String[] args) {
         try {
             Security.addProvider(new BouncyCastleProvider());
+            ConfigManager.ensureConfigExists();
+
             RootCAHandler.generateRootCA();
             verifyRootCA();
-            ChildCAHandler glasacCA = new ChildCAHandler();
-            ChildCAHandler organizatorCA = new ChildCAHandler();
-            glasacCA.generateGlasacCA();
-            organizatorCA.generateOrganizatorCA();
+
+            ChildCAHandler childCA = new ChildCAHandler();
+            childCA.generateGlasacCA();
+            childCA.generateOrganizatorCA();
+
             verifyVoterCA();
             verifyOrganizerCA();
 
-        }catch(Exception e) {
-            System.out.println("Greska" + e);
+            System.out.println("PKI hijerarhija je uspjesno uspostavljena i verifikovana.");
+        } catch(Exception e) {
+            System.out.println("Doslo je do greske.");
             e.printStackTrace();
         }
-
     }
 
     public static void verifyRootCA() throws Exception {
-        char[] pass = "VeomaBezbjednaLozinka".toCharArray();
+        char[] pass = ConfigManager.getCAPassword();
         KeyStore ks = KeyStore.getInstance("PKCS12", "BC");
 
-
         try(FileInputStream fis = new FileInputStream("data" + File.separator + "ca" + File.separator + "rootCA.p12")) {
-            ks.load(fis,pass);
+            ks.load(fis, pass);
         }
 
         X509Certificate cert = (X509Certificate) ks.getCertificate("rootCA");
@@ -48,12 +51,12 @@ public class CAMain {
         System.out.println("Izdavac:  " + cert.getIssuerX500Principal());
         System.out.println("Serijski broj:  " + cert.getSerialNumber());
         System.out.println("Basic Constraints status: " + (cert.getBasicConstraints() != -1));
-        System.out.println("Algoritam koristen za potpis: " + cert.getSigAlgName());
+        System.out.println("Algoritam: " + cert.getSigAlgName());
         System.out.println("------------------------------------");
     }
 
     public static void verifyVoterCA() throws Exception {
-        char[] pass = "VeomaBezbjednaLozinka".toCharArray();
+        char[] pass = ConfigManager.getCAPassword();
 
         KeyStore rootKs = KeyStore.getInstance("PKCS12", "BC");
         try(FileInputStream fis = new FileInputStream("data" + File.separator + "ca" + File.separator + "rootCA.p12")) {
@@ -69,13 +72,13 @@ public class CAMain {
 
         childCert.verify(rootCert.getPublicKey());
 
-        System.out.println("--- Glasac CA je VALIDAN (Potpisan od strane Root-a) ---");
+        System.out.println("Glasac CA je validan");
         System.out.println("Subjekat: " + childCert.getSubjectX500Principal());
         System.out.println("Izdavac:  " + childCert.getIssuerX500Principal());
     }
 
     public static void verifyOrganizerCA() throws Exception {
-        char[] pass = "VeomaBezbjednaLozinka".toCharArray();
+        char[] pass = ConfigManager.getCAPassword();
 
         KeyStore rootKs = KeyStore.getInstance("PKCS12", "BC");
         try(FileInputStream fis = new FileInputStream("data" + File.separator + "ca" + File.separator + "rootCA.p12")) {
@@ -91,7 +94,7 @@ public class CAMain {
 
         childCert.verify(rootCert.getPublicKey());
 
-        System.out.println("--- Organizator CA je VALIDAN (Potpisan od strane Root-a) ---");
+        System.out.println("Organizator CA je validan");
         System.out.println("Subjekat: " + childCert.getSubjectX500Principal());
         System.out.println("Izdavac:  " + childCert.getIssuerX500Principal());
     }
