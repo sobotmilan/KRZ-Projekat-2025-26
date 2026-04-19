@@ -5,12 +5,12 @@ import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x500.style.BCStyle;
 import org.bouncycastle.asn1.x500.style.IETFUtils;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateHolder;
-import org.bouncycastle.jcajce.provider.asymmetric.X509;
 import org.unibl.etf.pki.ChildCAAuthority;
 import java.io.*;
 import java.math.BigInteger;
 import java.security.KeyStore;
 import java.security.cert.*;
+import java.util.Date;
 import java.util.Properties;
 
 public class LoginService {
@@ -27,23 +27,29 @@ public class LoginService {
         try (FileInputStream fis = new FileInputStream(p12File)) {
             ks.load(fis, password.toCharArray());
         } catch (Exception e) {
-            loginFail(serialAsStr, isGlasac, auth, "Pogresna lozinka!");
-            throw new Exception("LOGIN_FAIL");
+            failLogin(serialAsStr, isGlasac, auth, "Pogresna lozinka!");
         }
-
-        String alias = "";
-        var aliases = ks.aliases();
-        while (aliases.hasMoreElements()) {
-            String current = aliases.nextElement();
-            if (ks.isKeyEntry(current)) {
-                alias = current;
-                break;
-            }
-        }
-
-        X509Certificate userCert = (X509Certificate) ks.getCertificate(alias);
 
         try {
+            String alias = "";
+            var aliases = ks.aliases();
+            while (aliases.hasMoreElements()) {
+                String current = aliases.nextElement();
+                if (ks.isKeyEntry(current)) {
+                    alias = current;
+                    break;
+                }
+            }
+
+            if (alias.isEmpty()) {
+                throw new Exception("Sertifikat nije pronadjen u datoteci.");
+            }
+
+            X509Certificate userCert = (X509Certificate) ks.getCertificate(alias);
+            if (userCert == null) {
+                throw new Exception("Sertifikat nije pronadjen u datoteci.");
+            }
+
             basicPkiChecks(userCert, isGlasac, auth);
 
             if (isGlasac) {
@@ -57,8 +63,7 @@ public class LoginService {
                 throw new Exception("Ovaj sertifikat nije namijenjen za ovu vrstu prijave!");
             }
         } catch (Exception e) {
-            System.out.println("NEUSPJESNA PRIJAVA! " + e.getMessage());
-            throw new Exception("LOGIN_FAIL");
+            failLogin(serialAsStr, isGlasac, auth, e.getMessage());
         }
 
         System.out.println("Uspjesna prijava.");
@@ -68,10 +73,21 @@ public class LoginService {
 
     private static void basicPkiChecks(X509Certificate userCert, boolean isGlasac, ChildCAAuthority auth) throws Exception {
         userCert.checkValidity();
+        auth.childCert().checkValidity();
+        auth.rootCert().checkValidity();
 
+        if (!userCert.getIssuerX500Principal().equals(auth.childCert().getSubjectX500Principal())) {
+            throw new Exception("Izdavalac korisnickog sertifikata nije odgovarajuci CA.");
+        }
+        if (!auth.childCert().getIssuerX500Principal().equals(auth.rootCert().getSubjectX500Principal())) {
+            throw new Exception("Izdavalac child CA sertifikata nije Root CA.");
+        }
+
+        auth.rootCert().verify(auth.rootCert().getPublicKey(), "BC");
+        auth.childCert().verify(auth.rootCert().getPublicKey(), "BC");
         userCert.verify(auth.childCert().getPublicKey(), "BC");
 
-        if (isRevoked(userCert, isGlasac)) {
+        if (isRevoked(userCert, auth, isGlasac)) {
             throw new Exception("Ovaj digitalni sertifikat vise nije vazeci (povucen je).");
         }
     }
@@ -90,7 +106,7 @@ public class LoginService {
         }
     }
 
-    private static boolean isRevoked(X509Certificate cert, boolean isGlasac) throws Exception {
+    private static boolean isRevoked(X509Certificate cert, ChildCAAuthority auth, boolean isGlasac) throws Exception {
         String crlListPath = "data" + File.separator + "crl" + File.separator + (isGlasac ? "glasac.crl" : "organizator.crl");
         File crlFile = new File(crlListPath);
 
@@ -101,11 +117,31 @@ public class LoginService {
         try (FileInputStream fis = new FileInputStream(crlListPath)) {
             CertificateFactory cf = CertificateFactory.getInstance("X.509", "BC");
             X509CRL crlList = (X509CRL) cf.generateCRL(fis);
+            if (!crlList.getIssuerX500Principal().equals(auth.childCert().getSubjectX500Principal())) {
+                throw new Exception("CRL izdavalac nije odgovarajuci child CA.");
+            }
+            Date now = new Date();
+            if (crlList.getThisUpdate() != null && now.before(crlList.getThisUpdate())) {
+                throw new Exception("CRL vremenska validnost nije ispravna.");
+            }
+            if (crlList.getNextUpdate() != null && now.after(crlList.getNextUpdate())) {
+                throw new Exception("CRL je istekao.");
+            }
+            crlList.verify(auth.childCert().getPublicKey(), "BC");
             return crlList.isRevoked(cert);
         } catch (Exception e) {
             System.out.println("Greska pri provjeri CRL-a: " + e.getMessage());
-            return false;
+            throw new Exception("Neuspjela provjera CRL potpisa ili integriteta.");
         }
+    }
+
+    private static void failLogin(String serialStr, boolean isGlasac, ChildCAAuthority auth, String internalMessage) throws Exception {
+        try {
+            loginFail(serialStr, isGlasac, auth, internalMessage);
+        } catch (Exception ignored) {
+            System.out.println("NEUSPJESNA PRIJAVA! " + internalMessage);
+        }
+        throw new Exception("LOGIN_FAIL");
     }
 
     private static boolean isRevokedBySerial(String serialStr, boolean isGlasac) {
@@ -190,4 +226,3 @@ public class LoginService {
         return UserType.NONE;
     }
 }
-
