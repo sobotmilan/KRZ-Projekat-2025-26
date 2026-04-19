@@ -1,5 +1,5 @@
 Manifest-Version: 1.0
-Main-Class: org.unibl.etf.dev.sobotmilan.Main
+Main-Class: org.unibl.etf.Main.Main
 Class-Path: bcprov-jdk18on-1.83.jar bcpkix-jdk18on-1.83.jar bcutil-jdk18
  on-1.83.jar
 

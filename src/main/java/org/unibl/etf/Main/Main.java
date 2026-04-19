@@ -1,4 +1,4 @@
-package org.unibl.etf.dev.sobotmilan;
+package org.unibl.etf.Main;
 
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.unibl.etf.App.App;
