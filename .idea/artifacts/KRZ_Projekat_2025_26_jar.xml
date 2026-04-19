@@ -1,0 +1,13 @@
+<component name="ArtifactManager">
+  <artifact name="KRZ-Projekat-2025-26:jar">
+    <output-path>$PROJECT_DIR$/KRZ_Projekat_2025_26_jar</output-path>
+    <root id="root">
+      <element id="archive" name="KRZ-Projekat-2025-26.jar">
+        <element id="module-output" name="KRZ-Projekat-2025-26" />
+      </element>
+      <element id="library" level="project" name="Maven: org.bouncycastle:bcprov-jdk18on:1.83" />
+      <element id="library" level="project" name="Maven: org.bouncycastle:bcpkix-jdk18on:1.83" />
+      <element id="library" level="project" name="Maven: org.bouncycastle:bcutil-jdk18on:1.83" />
+    </root>
+  </artifact>
+</component>
