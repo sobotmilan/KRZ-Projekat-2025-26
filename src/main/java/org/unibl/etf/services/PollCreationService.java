@@ -24,9 +24,9 @@ public class PollCreationService {
         String title = scanner.nextLine();
         System.out.print("Unesite opis glasanja: ");
         String desc = scanner.nextLine();
-        System.out.println("Unesite datum i vrijeme pocetka (BITNO: FORMAT MORA BITI dd-MM-yyyy HH:MM):");
+        System.out.println("Unesite datum i vrijeme pocetka (BITNO: FORMAT MORA BITI dd-MM-yyyy HH:mm):");
         LocalDateTime start = LocalDateTime.parse(scanner.nextLine(), DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm"));
-        System.out.println("Unesite datum i vrijeme zavrsetka (BITNO: FORMAT MORA BITI dd-MM-yyyy HH:MM):");
+        System.out.println("Unesite datum i vrijeme zavrsetka (BITNO: FORMAT MORA BITI dd-MM-yyyy HH:mm):");
         LocalDateTime end = LocalDateTime.parse(scanner.nextLine(), DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm"));
         String options;
         while(true) {
