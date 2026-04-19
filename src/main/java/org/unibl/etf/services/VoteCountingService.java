@@ -39,7 +39,7 @@ public class VoteCountingService {
                 String status = getVotingStatus(properties);
                 System.out.printf("%s - %s (%s) -- %s\n", id, properties.getProperty("title"), status, properties.getProperty("description"));
             } catch (Exception e) {
-                System.out.printf("%s - [PRESKOCENO: greska pri ucitavanju metapodataka: %s]\n", id, e.getMessage());
+                System.out.printf("%s - Greska pri ucitavanju metapodataka: %s]\n", id, e.getMessage());
             }
         }
 
@@ -87,7 +87,7 @@ public class VoteCountingService {
         sb.append("-------------------------------------------\n");
 
         byte[] contentBytes = sb.toString().getBytes(StandardCharsets.UTF_8);
-        
+
         String signatureHex = signReport(contentBytes, organizerPKey);
         byte[] signatureBytes = Hex.decode(signatureHex);
 
