@@ -27,7 +27,7 @@ public class LoginService {
         try (FileInputStream fis = new FileInputStream(p12File)) {
             ks.load(fis, password.toCharArray());
         } catch (Exception e) {
-            failLogin(serialAsStr, isGlasac, auth, "Pogresna lozinka!");
+            failLogin(serialAsStr, isGlasac, auth, "Greska pri citanju sertifikata. " + e.getMessage());
         }
 
         try {
@@ -121,7 +121,10 @@ public class LoginService {
                 throw new Exception("CRL izdavalac nije odgovarajuci child CA.");
             }
             Date now = new Date();
-            if (crlList.getThisUpdate() != null && now.before(crlList.getThisUpdate())) {
+            if (crlList.getThisUpdate() == null) {
+                throw new Exception("CRL nema obavezno thisUpdate polje.");
+            }
+            if (now.before(crlList.getThisUpdate())) {
                 throw new Exception("CRL vremenska validnost nije ispravna.");
             }
             if (crlList.getNextUpdate() != null && now.after(crlList.getNextUpdate())) {
@@ -131,15 +134,15 @@ public class LoginService {
             return crlList.isRevoked(cert);
         } catch (Exception e) {
             System.out.println("Greska pri provjeri CRL-a: " + e.getMessage());
-            throw new Exception("Neuspjela provjera CRL potpisa ili integriteta.");
+            throw new Exception("Neuspjela provjera CRL potpisa ili integriteta.", e);
         }
     }
 
     private static void failLogin(String serialStr, boolean isGlasac, ChildCAAuthority auth, String internalMessage) throws Exception {
         try {
             loginFail(serialStr, isGlasac, auth, internalMessage);
-        } catch (Exception ignored) {
-            System.out.println("NEUSPJESNA PRIJAVA! " + internalMessage);
+        } catch (Exception e) {
+            System.out.println("NEUSPJESNA PRIJAVA! " + internalMessage + " (" + e.getMessage() + ")");
         }
         throw new Exception("LOGIN_FAIL");
     }
