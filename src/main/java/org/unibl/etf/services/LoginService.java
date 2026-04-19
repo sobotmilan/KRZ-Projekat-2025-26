@@ -154,7 +154,6 @@ public class LoginService {
                 return;
             }
 
-
             System.out.println("Treca neuspjesna prijava. Povlacenje digitalnog sertifikata '" + serialStr + "' u toku.");
 
             BigInteger serial = new BigInteger(serialStr);

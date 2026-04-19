@@ -2,6 +2,7 @@ package org.unibl.etf.services;
 
 import org.unibl.etf.App.App;
 import org.bouncycastle.util.encoders.Hex;
+
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -9,6 +10,7 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.security.PrivateKey;
 import java.security.PublicKey;
+import java.security.Signature;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -20,7 +22,7 @@ public class VoteCountingService {
         File root = new File(BASE_DIR);
         File[] votings = root.listFiles(File::isDirectory);
 
-        if(votings == null) {
+        if (votings == null) {
             return;
         }
 
@@ -29,9 +31,16 @@ public class VoteCountingService {
             String id = vote.getName();
             try {
                 Properties properties = MetadataService.loadAndVerifyMetadata(id);
+                if (properties == null) {
+                    System.out.printf("%s - [PRESKOCENO: neispravni metapodaci]\n", id);
+                    continue;
+                }
+
                 String status = getVotingStatus(properties);
                 System.out.printf("%s - %s (%s) -- %s\n", id, properties.getProperty("title"), status, properties.getProperty("description"));
-            } catch (Exception e) {}
+            } catch (Exception e) {
+                System.out.printf("%s - [PRESKOCENO: greska pri ucitavanju metapodataka: %s]\n", id, e.getMessage());
+            }
         }
 
         System.out.println("0. Nazad");
@@ -41,6 +50,11 @@ public class VoteCountingService {
         if (!targetId.equals("0")) {
             try {
                 Properties properties = MetadataService.loadAndVerifyMetadata(targetId);
+                if (properties == null) {
+                    System.out.println("Greska: Metapodaci glasanja su neispravni.");
+                    return;
+                }
+
                 String status = getVotingStatus(properties);
 
                 if (!status.equals("ZAVRSENO")) {
@@ -73,7 +87,8 @@ public class VoteCountingService {
         sb.append("-------------------------------------------\n");
 
         byte[] contentBytes = sb.toString().getBytes(StandardCharsets.UTF_8);
-        String signatureHex = VotingService.signVote(contentBytes, organizerPKey);
+        
+        String signatureHex = signReport(contentBytes, organizerPKey);
         byte[] signatureBytes = Hex.decode(signatureHex);
 
         File reportFile = new File(BASE_DIR + File.separator + votingId + File.separator + "rezultati.rep");
@@ -83,6 +98,15 @@ public class VoteCountingService {
             dos.writeInt(signatureBytes.length);
             dos.write(signatureBytes);
         }
+    }
+
+    private static String signReport(byte[] reportContent, PrivateKey organizerPrivateKey) throws Exception {
+        Signature signature = Signature.getInstance("SHA256withRSA", "BC");
+        signature.initSign(organizerPrivateKey);
+        signature.update(reportContent);
+
+        byte[] sigBytes = signature.sign();
+        return Hex.toHexString(sigBytes);
     }
 
     private static void verifyAndDisplayReport(String votingId) {
@@ -122,12 +146,11 @@ public class VoteCountingService {
 
     private static boolean verifySignature(byte[] data, String signatureHex, PublicKey publicKey) {
         try {
-            java.security.Signature sig = java.security.Signature.getInstance("SHA256withRSA", "BC");
+            Signature sig = Signature.getInstance("SHA256withRSA", "BC");
             sig.initVerify(publicKey);
             sig.update(data);
 
-            byte[] signatureBytes = org.bouncycastle.util.encoders.Hex.decode(signatureHex);
-
+            byte[] signatureBytes = Hex.decode(signatureHex);
             return sig.verify(signatureBytes);
         } catch (Exception e) {
             System.out.println("Greska pri kriptografskoj verifikaciji: " + e.getMessage());
@@ -144,7 +167,7 @@ public class VoteCountingService {
         return "U TOKU";
     }
 
-    public static Map<String, Integer> countVotes(String votingId, PrivateKey organizatorPrivateKey) {
+    public static Map<String, Integer> countVotes(String votingId, PrivateKey organizerPrivateKey) {
         Map<String, Integer> results = new HashMap<>();
         File votesDir = new File(BASE_DIR + File.separator + votingId + File.separator + "ballots");
 
@@ -154,10 +177,16 @@ public class VoteCountingService {
         }
 
         int corruptedBallotCounter = 0;
-        for (File voteFile : Objects.requireNonNull(votesDir.listFiles())) {
+        File[] files = votesDir.listFiles();
+        if (files == null) {
+            System.out.println("Nema pristiglih glasova za ovo glasanje.");
+            return results;
+        }
+
+        for (File voteFile : files) {
             if (voteFile.isFile() && voteFile.getName().endsWith(".vote")) {
                 try {
-                    String vote = decryptVote(voteFile, organizatorPrivateKey);
+                    String vote = decryptVote(voteFile, organizerPrivateKey);
                     results.put(vote, results.getOrDefault(vote, 0) + 1);
                 } catch (Exception e) {
                     corruptedBallotCounter++;
@@ -185,6 +214,8 @@ public class VoteCountingService {
             byte[] aesKeyBytes = rsaCipher.doFinal(encryptedKey);
             SecretKeySpec aesKey = new SecretKeySpec(aesKeyBytes, "AES");
 
+            // Potpis se cita zbog strukture fajla, ali ovdje jos nije moguce verifikovati
+            // bez mapiranja ballot -> javni kljuc glasaca.
             byte[] signature = new byte[dis.readInt()];
             dis.readFully(signature);
 
@@ -195,7 +226,7 @@ public class VoteCountingService {
             aesCipher.init(Cipher.DECRYPT_MODE, aesKey, new IvParameterSpec(initVector));
             byte[] decryptedVote = aesCipher.doFinal(encryptedVote);
 
-            return new String(decryptedVote);
+            return new String(decryptedVote, StandardCharsets.UTF_8);
         }
     }
 

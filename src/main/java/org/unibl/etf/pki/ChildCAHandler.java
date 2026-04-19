@@ -1,10 +1,13 @@
 package org.unibl.etf.pki;
 
 import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x500.X500NameBuilder;
+import org.bouncycastle.asn1.x500.style.BCStyle;
 import org.bouncycastle.asn1.x509.BasicConstraints;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.KeyUsage;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateHolder;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
@@ -33,8 +36,13 @@ public class ChildCAHandler {
         kpg.initialize(2048);
         KeyPair subKeyPair = kpg.generateKeyPair();
 
-        X500Name name = new X500Name("CN=ETF-Organizator-CA, O=UNIBL, C=BA");
-        X500Name issuer = X500Name.getInstance(root.cert().getSubjectX500Principal().getEncoded());
+        X500NameBuilder nameBuilder = new X500NameBuilder(BCStyle.INSTANCE);
+        nameBuilder.addRDN(BCStyle.C, "BA");
+        nameBuilder.addRDN(BCStyle.CN, "ETF-Organizator-CA");
+        nameBuilder.addRDN(BCStyle.O, "UNIBL");
+        nameBuilder.addRDN(BCStyle.OU, "ETF");
+        X500Name name = nameBuilder.build();
+        X500Name issuer = new JcaX509CertificateHolder(root.cert()).getSubject();
 
         long currentTime = System.currentTimeMillis();
         JcaX509v3CertificateBuilder certBuilder = new JcaX509v3CertificateBuilder(issuer, new BigInteger(64,new SecureRandom()), new Date(currentTime), new Date(currentTime + (10L * 365 * 24 * 60 * 60 * 1000)), name, subKeyPair.getPublic());
@@ -53,8 +61,13 @@ public class ChildCAHandler {
         kpg.initialize(2048);
         KeyPair subKeyPair = kpg.generateKeyPair();
 
-        X500Name name = new X500Name("CN=ETF-Glasac-CA, O=UNIBL, C=BA");
-        X500Name issuer = X500Name.getInstance(root.cert().getSubjectX500Principal().getEncoded());
+        X500NameBuilder nameBuilder = new X500NameBuilder(BCStyle.INSTANCE);
+        nameBuilder.addRDN(BCStyle.C, "BA");
+        nameBuilder.addRDN(BCStyle.CN, "ETF-Glasac-CA");
+        nameBuilder.addRDN(BCStyle.O, "UNIBL");
+        nameBuilder.addRDN(BCStyle.OU, "ETF");
+        X500Name name = nameBuilder.build();
+        X500Name issuer = new JcaX509CertificateHolder(root.cert()).getSubject();
 
         long currentTime = System.currentTimeMillis();
         JcaX509v3CertificateBuilder certBuilder = new JcaX509v3CertificateBuilder(issuer, new BigInteger(64, new SecureRandom()), new Date(currentTime), new Date(currentTime + (5L * 365 * 24 * 60 * 60 * 1000)), name, subKeyPair.getPublic());

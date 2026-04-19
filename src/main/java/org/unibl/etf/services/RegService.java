@@ -35,7 +35,7 @@ public class RegService {
         char[] pass = ConfigManager.getCAPassword();
 
         KeyStore ks = KeyStore.getInstance("PKCS12", "BC");
-        try (FileInputStream fis = new FileInputStream("data/ca/" + fileName)) {
+         try (FileInputStream fis = new FileInputStream("data" + File.separator + "ca" + File.separator + fileName)) {
             ks.load(fis, pass);
         }
 

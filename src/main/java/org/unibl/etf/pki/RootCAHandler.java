@@ -1,5 +1,8 @@
 package org.unibl.etf.pki;
 
+import org.bouncycastle.asn1.x500.X500NameBuilder;
+import org.bouncycastle.asn1.x500.style.BCStyle;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateHolder;
 import org.unibl.etf.pki.RootCA;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.BasicConstraints;
@@ -25,14 +28,21 @@ public class RootCAHandler {
     public static void generateRootCA() throws NoSuchProviderException, NoSuchAlgorithmException, IOException, OperatorCreationException, CertificateException, KeyStoreException, SignatureException, InvalidKeyException {
         KeyPair rootKeyPair = generateRSAKeyPair(4096);
 
-        X500Name name = new X500Name("CN=ETF-Root-CA");
+        X500NameBuilder nameBuilder = new X500NameBuilder(BCStyle.INSTANCE);
+        nameBuilder.addRDN(BCStyle.C, "BA");
+        nameBuilder.addRDN(BCStyle.CN, "ETF-Root-CA");
+        nameBuilder.addRDN(BCStyle.O, "UNIBL");
+        nameBuilder.addRDN(BCStyle.OU, "ETF");
+        X500Name name = nameBuilder.build();
+
+
         BigInteger serial = new BigInteger(64, new SecureRandom());
         Date notBefore = new Date();
         Date notAfter = new Date(System.currentTimeMillis() + (10L * 365 * 24 * 60 * 60 * 1000));
 
         X509v3CertificateBuilder certBuilder = new JcaX509v3CertificateBuilder(name,serial,notBefore,notAfter,name,rootKeyPair.getPublic());
 
-        certBuilder.addExtension(Extension.basicConstraints, true, new BasicConstraints(true));
+        certBuilder.addExtension(Extension.basicConstraints, true, new BasicConstraints(1));
         certBuilder.addExtension(Extension.keyUsage, true, new KeyUsage(KeyUsage.keyCertSign | KeyUsage.cRLSign));
 
         ContentSigner signer = new JcaContentSignerBuilder("SHA256WithRSA").setProvider("BC").build(rootKeyPair.getPrivate());
@@ -40,7 +50,6 @@ public class RootCAHandler {
         X509Certificate rootCert = new JcaX509CertificateConverter().setProvider("BC").getCertificate(certBuilder.build(signer));
 
         rootCert.verify(rootKeyPair.getPublic());
-        System.out.println("Root CA verified successfully!");
 
         char[] pass = ConfigManager.getCAPassword();
 

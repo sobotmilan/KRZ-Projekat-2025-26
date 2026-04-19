@@ -85,18 +85,39 @@ public class VotingService {
         rsaCipher.init(Cipher.ENCRYPT_MODE, organizerCert.getPublicKey());
         byte[] encryptedKey = rsaCipher.doFinal(aesKey.getEncoded());
 
-        String voterSignature = signVote(encryptedVote, voterPrivateKey);
+        String voterSignature = signVote(voteId, initVector, encryptedKey, encryptedVote, voterPrivateKey);
 
         serializeVote(voteId, encryptedVote, encryptedKey, initVector, voterSignature, username);
     }
 
-    public static String signVote(byte[] vote, PrivateKey voterPKey) throws Exception {
+    public static String signVote(String voteId, byte[] initVector, byte[] encryptedKey, byte[] encryptedVote, PrivateKey voterPKey) throws Exception {
         Signature signature = Signature.getInstance("SHA256withRSA", "BC");
         signature.initSign(voterPKey);
-        signature.update(vote);
+        signature.update(buildSignedPayload(voteId, initVector, encryptedKey, encryptedVote));
 
         byte[] sigBytes = signature.sign();
         return Hex.toHexString(sigBytes);
+    }
+
+    private static byte[] buildSignedPayload(String voteId, byte[] initVector, byte[] encryptedKey, byte[] encryptedVote) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        DataOutputStream dos = new DataOutputStream(bos);
+
+        byte[] voteIdBytes = voteId.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        dos.writeInt(voteIdBytes.length);
+        dos.write(voteIdBytes);
+
+        dos.writeInt(initVector.length);
+        dos.write(initVector);
+
+        dos.writeInt(encryptedKey.length);
+        dos.write(encryptedKey);
+
+        dos.writeInt(encryptedVote.length);
+        dos.write(encryptedVote);
+
+        dos.flush();
+        return bos.toByteArray();
     }
 
     public static String getVoteFilename(String username, String voteID) {
@@ -179,10 +200,12 @@ public class VotingService {
 
         try (DataInputStream dis = new DataInputStream(new FileInputStream(voteFile))) {
             int ivLen = dis.readInt();
-            dis.skipBytes(ivLen);
+            byte[] initVector = new byte[ivLen];
+            dis.readFully(initVector);
 
             int keyLen = dis.readInt();
-            dis.skipBytes(keyLen);
+            byte[] encryptedKey = new byte[keyLen];
+            dis.readFully(encryptedKey);
 
             int sigLen = dis.readInt();
             byte[] signatureBytes = new byte[sigLen];
@@ -194,7 +217,7 @@ public class VotingService {
 
             Signature sig = Signature.getInstance("SHA256withRSA", "BC");
             sig.initVerify(voterPublicKey);
-            sig.update(encryptedVote);
+            sig.update(buildSignedPayload(votingId, initVector, encryptedKey, encryptedVote));
 
             return sig.verify(signatureBytes);
 
