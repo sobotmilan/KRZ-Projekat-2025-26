@@ -151,15 +151,18 @@ public class VotingService {
         File metaFile = new File(voteDir + File.separator + voteId + File.separator + "metadata.properties");
         metaFile.getParentFile().mkdirs();
 
-        String hmac = MetadataService.hmac(title, description, options);
+        String startStr = start.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+        String endStr = end.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+
+        String hmac = MetadataService.hmac(title, description, options, startStr, endStr);
 
         Properties properties = new Properties();
         properties.setProperty("title", title);
         properties.setProperty("description", description);
         properties.setProperty("options", options);
         properties.setProperty("integrity", hmac);
-        properties.setProperty("startTime", start.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
-        properties.setProperty("endTime", end.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
+        properties.setProperty("startTime", startStr);
+        properties.setProperty("endTime", endStr);
 
         try (FileOutputStream fos = new FileOutputStream(metaFile)) {
             properties.store(fos, "Zasticeni metapodaci glasa.");

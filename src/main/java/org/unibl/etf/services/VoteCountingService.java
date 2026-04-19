@@ -203,29 +203,53 @@ public class VoteCountingService {
 
     private static String decryptVote(File voteFile, PrivateKey organizerPrivateKey) throws Exception {
         try (DataInputStream dis = new DataInputStream(new FileInputStream(voteFile))) {
-            byte[] initVector = new byte[dis.readInt()];
-            dis.readFully(initVector);
+            int version = dis.readInt();
+            if (version != 2) {
+                throw new Exception("Nepodrzana verzija ballot formata: " + version);
+            }
 
-            byte[] encryptedKey = new byte[dis.readInt()];
+            int receiptLen = dis.readInt();
+            if (receiptLen <= 0 || receiptLen > 512) throw new Exception("Neispravan receipt length.");
+            byte[] receiptBytes = new byte[receiptLen];
+            dis.readFully(receiptBytes);
+            String receipt = new String(receiptBytes, StandardCharsets.UTF_8);
+
+            int nonceLen = dis.readInt();
+            if (nonceLen <= 0 || nonceLen > 64) throw new Exception("Neispravan nonce length.");
+            byte[] nonce = new byte[nonceLen];
+            dis.readFully(nonce);
+
+            int encKeyLen = dis.readInt();
+            if (encKeyLen <= 0 || encKeyLen > 4096) throw new Exception("Neispravan encrypted key length.");
+            byte[] encryptedKey = new byte[encKeyLen];
             dis.readFully(encryptedKey);
 
-            Cipher rsaCipher = Cipher.getInstance("RSA/ECB/PKCS1Padding", "BC");
-            rsaCipher.init(Cipher.DECRYPT_MODE, organizerPrivateKey);
-            byte[] aesKeyBytes = rsaCipher.doFinal(encryptedKey);
-            SecretKeySpec aesKey = new SecretKeySpec(aesKeyBytes, "AES");
-
-            // Potpis se cita zbog strukture fajla, ali ovdje jos nije moguce verifikovati
-            // bez mapiranja ballot -> javni kljuc glasaca.
-            byte[] signature = new byte[dis.readInt()];
+            int sigLen = dis.readInt();
+            if (sigLen <= 0 || sigLen > 4096) throw new Exception("Neispravan signature length.");
+            byte[] signature = new byte[sigLen];
             dis.readFully(signature);
 
-            byte[] encryptedVote = new byte[dis.readInt()];
+            int voteLen = dis.readInt();
+            if (voteLen <= 0 || voteLen > 1_000_000) throw new Exception("Neispravan encrypted vote length.");
+            byte[] encryptedVote = new byte[voteLen];
             dis.readFully(encryptedVote);
 
-            Cipher aesCipher = Cipher.getInstance("AES/CBC/PKCS5Padding", "BC");
-            aesCipher.init(Cipher.DECRYPT_MODE, aesKey, new IvParameterSpec(initVector));
-            byte[] decryptedVote = aesCipher.doFinal(encryptedVote);
+            Cipher rsaCipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding", "BC");
+            javax.crypto.spec.OAEPParameterSpec oaepParams = new javax.crypto.spec.OAEPParameterSpec(
+                    "SHA-256",
+                    "MGF1",
+                    java.security.spec.MGF1ParameterSpec.SHA256,
+                    javax.crypto.spec.PSource.PSpecified.DEFAULT
+            );
+            rsaCipher.init(Cipher.DECRYPT_MODE, organizerPrivateKey, oaepParams);
+            byte[] aesKeyBytes = rsaCipher.doFinal(encryptedKey);
 
+            SecretKeySpec aesKey = new SecretKeySpec(aesKeyBytes, "AES");
+            Cipher aesCipher = Cipher.getInstance("AES/GCM/NoPadding", "BC");
+            javax.crypto.spec.GCMParameterSpec gcmSpec = new javax.crypto.spec.GCMParameterSpec(128, nonce);
+            aesCipher.init(Cipher.DECRYPT_MODE, aesKey, gcmSpec);
+
+            byte[] decryptedVote = aesCipher.doFinal(encryptedVote);
             return new String(decryptedVote, StandardCharsets.UTF_8);
         }
     }

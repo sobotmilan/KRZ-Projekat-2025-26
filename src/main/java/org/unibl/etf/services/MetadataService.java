@@ -9,16 +9,26 @@ import org.unibl.etf.utility.ConfigManager;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Properties;
 
 public class MetadataService {
-
-    public static String hmac(String title, String description, String options) {
+    public static String hmac(String title, String description, String options, String startTime, String endTime) {
         try {
             byte[] hmacKey = ConfigManager.getHMACKey();
 
-            String dataToSign = title + "::" + description + "::" + options;
-            byte[] inputBytes = dataToSign.getBytes();
+            String dataToSign = String.join("::",
+                    safe(title),
+                    safe(description),
+                    safe(options),
+                    safe(startTime),
+                    safe(endTime)
+            );
+
+            byte[] inputBytes = dataToSign.getBytes(StandardCharsets.UTF_8);
 
             HMac hmac = new HMac(new SHA256Digest());
             hmac.init(new KeyParameter(hmacKey));
@@ -34,9 +44,17 @@ public class MetadataService {
         }
     }
 
-    public static boolean verifyIntegrity(String title, String description, String options, String otherHmac) {
-        String calculatedHmac = hmac(title, description, options);
-        return (calculatedHmac != null) && (calculatedHmac.equalsIgnoreCase(otherHmac));
+    public static boolean verifyIntegrity(String title, String description, String options, String startTime,String endTime, String otherHmac) {
+        String calculatedHmacHex = hmac(title, description, options, startTime, endTime);
+        if (calculatedHmacHex == null || otherHmac == null) return false;
+
+        try {
+            byte[] a = Hex.decode(calculatedHmacHex);
+            byte[] b = Hex.decode(otherHmac.trim());
+            return MessageDigest.isEqual(a, b);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public static Properties loadAndVerifyMetadata(String votingId) {
@@ -52,9 +70,11 @@ public class MetadataService {
             String title = properties.getProperty("title");
             String options = properties.getProperty("options");
             String description = properties.getProperty("description");
+            String startTime = properties.getProperty("startTime");
+            String endTime = properties.getProperty("endTime");
             String storedHmac = properties.getProperty("integrity");
 
-            if (!MetadataService.verifyIntegrity(title, description, options, storedHmac)) {
+            if (!verifyIntegrity(title, description, options, startTime, endTime, storedHmac)) {
                 System.err.println("Integritet glasanja " + votingId + " je narusen! Neophodno adresirati eksterno!");
                 return null;
             }
@@ -62,5 +82,9 @@ public class MetadataService {
         } catch (IOException e) {
             return null;
         }
+    }
+
+    private static String safe(String v) {
+        return v == null ? "" : v;
     }
 }

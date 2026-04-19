@@ -77,15 +77,55 @@ public class LoginService {
         auth.rootCert().checkValidity();
 
         if (!userCert.getIssuerX500Principal().equals(auth.childCert().getSubjectX500Principal())) {
-            throw new Exception("Izdavalac korisnickog sertifikata nije odgovarajuci CA.");
+            throw new Exception("Izdavalac korisnickog sertifikata nije odgovarajuci ChildCA.");
         }
         if (!auth.childCert().getIssuerX500Principal().equals(auth.rootCert().getSubjectX500Principal())) {
-            throw new Exception("Izdavalac child CA sertifikata nije Root CA.");
+            throw new Exception("Izdavalac childCA sertifikata nije RootCA.");
         }
 
         auth.rootCert().verify(auth.rootCert().getPublicKey(), "BC");
         auth.childCert().verify(auth.rootCert().getPublicKey(), "BC");
         userCert.verify(auth.childCert().getPublicKey(), "BC");
+
+        if (auth.rootCert().getBasicConstraints() < 0) {
+            throw new Exception("Root sertifikat nije CA sertifikat.");
+        }
+        if (auth.childCert().getBasicConstraints() < 0) {
+            throw new Exception("Child sertifikat nije CA sertifikat.");
+        }
+
+        boolean[] rootKU = auth.rootCert().getKeyUsage();
+        if (rootKU != null) {
+            if (!rootKU[5]) {
+                throw new Exception("Root sertifikat nema keyCertSign dozvolu.");
+            }
+            if (!rootKU[6]) {
+                throw new Exception("Root sertifikat nema cRLSign dozvolu.");
+            }
+        }
+
+        boolean[] childKU = auth.childCert().getKeyUsage();
+        if (childKU != null) {
+            if (!childKU[5]) {
+                throw new Exception("Child CA sertifikat nema keyCertSign dozvolu.");
+            }
+            if (!childKU[6]) {
+                throw new Exception("Child CA sertifikat nema cRLSign dozvolu.");
+            }
+        }
+
+        if (userCert.getBasicConstraints() >= 0) {
+            throw new Exception("Korisnicki sertifikat ne smije biti CA sertifikat.");
+        }
+
+        boolean[] userKU = userCert.getKeyUsage();
+        if (userKU != null) {
+            boolean digitalSignature = userKU[0];
+            boolean keyEncipherment = userKU[2];
+            if (!digitalSignature && !keyEncipherment) {
+                throw new Exception("Korisnicki sertifikat nema odgovarajuci KeyUsage (digitalSignature/keyEncipherment).");
+            }
+        }
 
         if (isRevoked(userCert, auth, isGlasac)) {
             throw new Exception("Ovaj digitalni sertifikat vise nije vazeci (povucen je).");
@@ -110,27 +150,36 @@ public class LoginService {
         String crlListPath = "data" + File.separator + "crl" + File.separator + (isGlasac ? "glasac.crl" : "organizator.crl");
         File crlFile = new File(crlListPath);
 
-        if(!crlFile.exists()) {
+        if (!crlFile.exists()) {
             return false;
         }
 
         try (FileInputStream fis = new FileInputStream(crlListPath)) {
             CertificateFactory cf = CertificateFactory.getInstance("X.509", "BC");
             X509CRL crlList = (X509CRL) cf.generateCRL(fis);
+
             if (!crlList.getIssuerX500Principal().equals(auth.childCert().getSubjectX500Principal())) {
-                throw new Exception("CRL izdavalac nije odgovarajuci child CA.");
+                throw new Exception("CRL izdavalac nije odgovarajuci childCA.");
             }
+
+            crlList.verify(auth.childCert().getPublicKey(), "BC");
+
             Date now = new Date();
-            if (crlList.getThisUpdate() == null) {
+            Date thisUpdate = crlList.getThisUpdate();
+            Date nextUpdate = crlList.getNextUpdate();
+
+            if (thisUpdate == null) {
                 throw new Exception("CRL nema obavezno thisUpdate polje.");
             }
-            if (now.before(crlList.getThisUpdate())) {
-                throw new Exception("CRL vremenska validnost nije ispravna.");
+            if (nextUpdate == null) {
+                throw new Exception("CRL nema obavezno nextUpdate polje.");
             }
-            if (crlList.getNextUpdate() != null && now.after(crlList.getNextUpdate())) {
+            if (now.before(thisUpdate)) {
+                throw new Exception("CRL vremenska validnost nije ispravna (thisUpdate u buducnosti).");
+            }
+            if (now.after(nextUpdate)) {
                 throw new Exception("CRL je istekao.");
             }
-            crlList.verify(auth.childCert().getPublicKey(), "BC");
             return crlList.isRevoked(cert);
         } catch (Exception e) {
             System.out.println("Greska pri provjeri CRL-a: " + e.getMessage());
@@ -156,6 +205,22 @@ public class LoginService {
         try (FileInputStream fis = new FileInputStream(crlFile)) {
             CertificateFactory cf = CertificateFactory.getInstance("X.509", "BC");
             X509CRL crlList = (X509CRL) cf.generateCRL(fis);
+
+            ChildCAAuthority auth = RegService.loadAuthority(isGlasac);
+
+            if (!crlList.getIssuerX500Principal().equals(auth.childCert().getSubjectX500Principal())) {
+                return false;
+            }
+
+            crlList.verify(auth.childCert().getPublicKey(), "BC");
+
+            Date now = new Date();
+            Date thisUpdate = crlList.getThisUpdate();
+            Date nextUpdate = crlList.getNextUpdate();
+
+            if (thisUpdate == null || nextUpdate == null) return false;
+            if (now.before(thisUpdate) || now.after(nextUpdate)) return false;
+
             BigInteger serial = new BigInteger(serialStr);
             return crlList.getRevokedCertificate(serial) != null;
         } catch (Exception e) {

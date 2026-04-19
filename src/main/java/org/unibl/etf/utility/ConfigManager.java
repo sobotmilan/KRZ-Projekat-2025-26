@@ -1,6 +1,7 @@
 package org.unibl.etf.utility;
 
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.util.Properties;
 import java.util.Scanner;
 
@@ -17,7 +18,7 @@ public class ConfigManager {
         }
         String key = properties.getProperty(HMAC_KEY_NAME);
         if (key == null) throw new IOException("HMAC key missing!");
-        return key.getBytes();
+        return key.getBytes(StandardCharsets.UTF_8);
     }
 
     public static char[] getCAPassword() throws IOException {
